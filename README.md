@@ -72,6 +72,7 @@ This repository is an Obsidian plugin with no third-party runtime dependencies:
 - `manifest.json`: plugin manifest
 - `versions.json`: version to minimum Obsidian version mapping
 - `FORMAT.md`: data format and AI usage notes
+- `package.json`: repo metadata, version source (matches `manifest.json`); `npm run check` runs `node --check main.js`
 
 Local check:
 
@@ -159,6 +160,7 @@ Some icon path styles are inspired by [Lucide](https://lucide.dev/) and [Feather
 - `manifest.json`：插件清单
 - `versions.json`：版本与最低 Obsidian 版本映射
 - `FORMAT.md`：数据格式与 AI 使用说明
+- `package.json`：仓库元信息与版本真源（与 `manifest.json` 一致）；`npm run check` 即 `node --check main.js`
 
 本地检查：
 
