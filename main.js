@@ -2398,6 +2398,7 @@ class LightBoardView extends FileView {
     this.moreMenuOpen = false;
     this.moreGridBtn = null;
     this.toolDragEndAt = 0;
+    this.shapeDragCleanup = null;
     this.noteColor = "default";
     this.noteGroup = null;
     this.noteTrigger = null;
@@ -2468,6 +2469,7 @@ class LightBoardView extends FileView {
     await this.flushSave();
     this.clearSaveTimer();
     this.stopMarqueeAutoScroll();
+    this.cancelShapeToolDrag();
     if (this.frameHandle != null) {
       window.cancelAnimationFrame(this.frameHandle);
       this.frameHandle = null;
@@ -2481,6 +2483,7 @@ class LightBoardView extends FileView {
     this.clearSaveTimer();
     this.loadSeq += 1;
     this.loadedOnce = false;
+    this.cancelShapeToolDrag();
     this.cancelInteraction();
     this.editing = null;
     this.editingLabel = null;
@@ -2941,6 +2944,7 @@ class LightBoardView extends FileView {
   attachShapeToolDrag(btn, shape) {
     btn.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
+      this.cancelShapeToolDrag();
       const startX = e.clientX;
       const startY = e.clientY;
       let started = false;
@@ -2959,16 +2963,20 @@ class LightBoardView extends FileView {
         ev.preventDefault();
         this.positionShapeDragGhost(ghost, ev.clientX, ev.clientY);
       };
-      const onUp = (ev) => {
+      const cleanup = () => {
         window.removeEventListener("pointermove", onMove, true);
         window.removeEventListener("pointerup", onUp, true);
         window.removeEventListener("pointercancel", onUp, true);
-        if (!started) return;
-        this.toolDragEndAt = performance.now();
+        if (this.shapeDragCleanup === cleanup) this.shapeDragCleanup = null;
         btn.classList.remove("is-dragging");
         this.contentEl.classList.remove("is-tool-dragging");
-        this.shapePickGroup?.classList.remove("is-open");
         if (ghost) ghost.remove();
+      };
+      const onUp = (ev) => {
+        cleanup();
+        if (!started) return;
+        this.toolDragEndAt = performance.now();
+        this.shapePickGroup?.classList.remove("is-open");
         if (ev.type === "pointercancel") return;
         const r = this.areaEl.getBoundingClientRect();
         const inside =
@@ -2976,10 +2984,15 @@ class LightBoardView extends FileView {
         if (!inside) return;
         this.dropShapeAt(shape, ev.clientX, ev.clientY);
       };
+      this.shapeDragCleanup = cleanup;
       window.addEventListener("pointermove", onMove, true);
       window.addEventListener("pointerup", onUp, true);
       window.addEventListener("pointercancel", onUp, true);
     });
+  }
+
+  cancelShapeToolDrag() {
+    if (this.shapeDragCleanup) this.shapeDragCleanup();
   }
 
   createShapeDragGhost(shape) {
@@ -3239,6 +3252,7 @@ class LightBoardView extends FileView {
     this.redoStack.push(clone(this.doc));
     this.doc = this.undoStack.pop();
     this.pruneSelection();
+    this.lastNudgeAt = 0;
     this.dirty = true;
     this.scheduleSave();
     this.renderAll();
@@ -3252,6 +3266,7 @@ class LightBoardView extends FileView {
     this.undoStack.push(clone(this.doc));
     this.doc = this.redoStack.pop();
     this.pruneSelection();
+    this.lastNudgeAt = 0;
     this.dirty = true;
     this.scheduleSave();
     this.renderAll();
@@ -3320,11 +3335,13 @@ class LightBoardView extends FileView {
       return;
     }
     this.lastSavedText = text;
+    if (this.editing) this.finishTextEdit(false);
+    if (this.editingLabel) this.cancelLabelEdit();
+    this.cancelInteraction();
     this.doc = parsed;
     this.undoStack = [];
     this.redoStack = [];
-    this.editing = null;
-    this.editingLabel = null;
+    this.lastNudgeAt = 0;
     this.pruneSelection();
     this.renderAll();
   }
@@ -4917,7 +4934,7 @@ class LightBoardView extends FileView {
     let scale = 2;
     const MAX_DIM = 8192;
     const big = Math.max(viewW, viewH);
-    if (big * scale > MAX_DIM) scale = Math.max(0.4, MAX_DIM / big);
+    if (big * scale > MAX_DIM) scale = Math.min(scale, MAX_DIM / big);
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.ceil(viewW * scale));
     canvas.height = Math.max(1, Math.ceil(viewH * scale));
@@ -5354,11 +5371,14 @@ class LightBoardView extends FileView {
       n.y += dy;
     }
     for (const e of newEdges) {
-      if (e.kind !== "line") continue;
-      e.x1 += dx;
-      e.y1 += dy;
-      e.x2 += dx;
-      e.y2 += dy;
+      if (e.kind === "line") {
+        e.x1 += dx;
+        e.y1 += dy;
+        e.x2 += dx;
+        e.y2 += dy;
+      } else if (Array.isArray(e.route)) {
+        e.route = e.route.map((pt) => ({ x: pt.x + dx, y: pt.y + dy }));
+      }
     }
     this.mutate((doc) => {
       doc.nodes.push(...newNodes);
@@ -5389,6 +5409,9 @@ class LightBoardView extends FileView {
         c.id = uid("e");
         c.from = idMap.get(e.from);
         c.to = idMap.get(e.to);
+        if (Array.isArray(c.route)) {
+          c.route = c.route.map((pt) => ({ x: pt.x + 28, y: pt.y + 28 }));
+        }
         newEdges.push(c);
       }
     }
@@ -5709,11 +5732,12 @@ class LightBoardView extends FileView {
     }
     this.pushUndoSnapshot(clone(this.doc));
     this.redoStack = [];
+    this.lastNudgeAt = 0;
     node.text = val;
-    this.dirty = true;
-    this.scheduleSave();
     this.refreshNodeText(id);
     this.autoGrowTextNode(node);
+    this.dirty = true;
+    this.scheduleSave();
     this.updateToolbar();
     this.updateNodeToolbar();
   }
