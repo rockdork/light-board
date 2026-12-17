@@ -1,0 +1,11 @@
+{
+  "name": "light-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Light Board — an Obsidian whiteboard plugin (desktop only) stored as local .lbrd JSON files.",
+  "author": "shizhu",
+  "license": "MIT",
+  "scripts": {
+    "check": "node --check main.js"
+  }
+}
