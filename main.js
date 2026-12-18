@@ -26,14 +26,14 @@ const isBoardExt = (ext) => BOARD_EXTS.includes(String(ext || "").toLowerCase())
 const MIN_ZOOM = 0.15;
 const MAX_ZOOM = 3;
 const SVG_NS = "http://www.w3.org/2000/svg";
-const FEEDBACK_FORM_URL =
-  "https://docs.qq.com/smartsheet/form/AdcPaBcltOKC%2Ft00i2h%2FvJ4raj?tab=t00i2h";
+const REPO_URL = "https://github.com/rockdork/light-board";
+const ISSUES_URL = `${REPO_URL}/issues`;
 
 /* ---------------- interface language ---------------- */
 // 设置里可选「自动 / 简体中文 / English」。自动时：简体中文用中文，其余一律用英文。
 let UI_LANG = "zh";
 function isSimplifiedChinese(code) {
-  return /^zh(?:-cn|-hans)?$/i.test(String(code || "").trim());
+  return /^zh/i.test(String(code || "").trim());
 }
 function detectObsidianLanguage() {
   try {
@@ -7733,11 +7733,11 @@ class LightBoardSettingTab extends PluginSettingTab {
     this.plugin = plugin;
   }
 
-  openFeedback() {
+  openExternal(url) {
     try {
-      window.open(FEEDBACK_FORM_URL, "_blank", "noopener,noreferrer");
+      window.open(url, "_blank", "noopener,noreferrer");
     } catch {
-      new Notice(__t("无法打开链接"));
+      new Notice(__t("无法打开链接", "Unable to open link"));
     }
   }
 
@@ -7749,22 +7749,20 @@ class LightBoardSettingTab extends PluginSettingTab {
       .sort((a, b) =>
         a.localeCompare(b, "zh-Hans-CN", { numeric: true, sensitivity: "base" })
       );
-    const folderOptions = { "": __t("库根目录") };
+    const folderOptions = { "": __t("库根目录", "Vault root") };
     for (const f of folders) folderOptions[f] = f;
     const cur = String(this.plugin.settings.newFileFolder || "").trim();
     if (cur && !folderOptions[cur]) folderOptions[cur] = cur;
     const languageOptions = {
-      auto: __t("自动（跟随 Obsidian）"),
-      zh: __t("简体中文"),
+      auto: __t("自动（跟随 Obsidian）", "Auto (follow Obsidian)"),
+      zh: "简体中文",
       en: "English",
     };
 
     return [
       {
-        name: __t("界面语言"),
-        desc: __t(
-          "默认跟随 Obsidian 语言：简体中文使用中文，其他语言一律使用英文；也可以手动指定。"
-        ),
+        name: __t("界面语言", "Interface language"),
+        desc: __t("默认跟随 Obsidian。", "Follow Obsidian by default."),
         control: {
           type: "dropdown",
           key: "language",
@@ -7773,8 +7771,11 @@ class LightBoardSettingTab extends PluginSettingTab {
         },
       },
       {
-        name: __t("新建画板的默认文件夹"),
-        desc: __t("从库内已有文件夹中选择；选择「库根目录」表示直接放在库根目录。"),
+        name: __t("新建画板的默认文件夹", "Default folder for new boards"),
+        desc: __t(
+          "从库内已有文件夹中选择；旧文件不会自动迁移。",
+          "Pick an existing vault folder; existing files are not moved."
+        ),
         control: {
           type: "dropdown",
           key: "newFileFolder",
@@ -7783,14 +7784,25 @@ class LightBoardSettingTab extends PluginSettingTab {
         },
       },
       {
-        name: __t("显示网格背景"),
-        desc: __t("在画布上显示点阵网格。画板右上角「更多」里的开关和这里保持同步。"),
+        name: __t("显示网格背景", "Show grid background"),
+        desc: __t(
+          "画布点阵网格，与右上「更多」同步。",
+          "Dot grid on the canvas; synced with the top-right More menu."
+        ),
         control: { type: "toggle", key: "gridBackground", defaultValue: true },
       },
       {
-        name: __t("问题反馈"),
-        desc: __t("遇到问题或有优化建议，可以提交反馈表单。"),
-        action: () => this.openFeedback(),
+        name: __t("问题反馈", "Feedback"),
+        desc: __t(
+          "遇到问题或有建议，请在 GitHub 提交 Issue。",
+          "Found a bug or have a suggestion? Open an issue on GitHub."
+        ),
+        action: () => this.openExternal(ISSUES_URL),
+      },
+      {
+        name: __t("关于", "About"),
+        desc: `v${this.plugin.manifest.version} · rockdork`,
+        action: () => this.openExternal(REPO_URL),
       },
     ];
   }
@@ -7803,8 +7815,11 @@ class LightBoardSettingTab extends PluginSettingTab {
       const setting = new Setting(containerEl).setName(def.name).setDesc(def.desc);
       if (!def.control) {
         if (def.action) {
+          const isFeedback = def.name === __t("问题反馈", "Feedback");
           setting.addButton((button) =>
-            button.setButtonText(__t("提交反馈")).onClick(() => def.action())
+            button
+              .setButtonText(isFeedback ? __t("提交反馈", "Submit feedback") : __t("GitHub 仓库", "GitHub repository"))
+              .onClick(() => def.action())
           );
         }
         continue;

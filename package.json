@@ -1,11 +1,15 @@
 {
   "name": "light-board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Light Board — an Obsidian whiteboard plugin (desktop only) stored as local .lbrd JSON files.",
-  "author": "shizhu",
+  "author": "rockdork",
   "license": "MIT",
   "scripts": {
     "check": "node --check main.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rockdork/light-board.git"
   }
 }

@@ -60,6 +60,7 @@
 - **纯函数与 DOM 分层**：`parseDoc`、`serializeDoc`、`edgeGeometry`、`layoutPositions` 等纯函数导出于 `module.exports._test` 供测试。
 - **DOM 安全**：不用 `innerHTML` 注入用户内容；内置 SVG 标记用 `DOMParser` 解析后 `importNode`。
 - **Theme 兼容**：颜色走 Obsidian CSS 变量；弹窗 / 菜单用 Obsidian 自带 `Modal`、`Menu`、`Setting`。
+- **样式隔离**：类名统一 `.lb-` / `.light-board-root` 前缀，只使用 Obsidian 主题变量，不覆盖全局类。
 - **设置定义**：`getSettingDefinitions()` 给新版设置中心（1.13+），`display()` 是旧版回退；两处逻辑一致。`__t()` 是唯一双语入口。
 - **兼容**：`minAppVersion: 1.8.7`；`getLanguage()`、`getSettingDefinitions` 全部有特征检测或回退。
 
@@ -71,3 +72,4 @@
 | 2026-12-17 | 设置中心补齐：界面语言（自动/简体中文/English）、新建画板默认文件夹、网格背景、问题反馈；全量 UI 双语化 |
 | 2026-12-17 | 上架准备：项目入 `~/Projects/light-board`，补齐 README / AGENTS / PRD / LICENSE / THIRD-PARTY-LICENSES；manifest 显示名改 `Light Board`，版本 0.1.0 |
 | 2026-12-17 | 健壮性修补：复制粘贴/创建副本同步平移折线 route；撤销/重做重置方向键合并；外部重载先收尾未提交编辑；形状拖拽监听可清理；PNG 缩放上限按 8192 截断 |
+| 2026-12-18 | 对齐统一规范：manifest author 改为 `rockdork` + `authorUrl`；语言判定统一 `/^zh/i`；设置文案精简并补「关于 / GitHub 仓库」；反馈入口改 GitHub Issues；README 拆分为英文 + 中文双文件并补 Settings / 已知限制；PRD/AGENTS 登记 CSS 前缀与发布约定；发布 0.1.1 |
