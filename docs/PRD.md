@@ -70,6 +70,6 @@
 |---|---|
 | 2026-12-17 | 普通元素（形状/便签/文本/笔记卡片）选中后增加四边拖拽改大小；段式边线把手让开连线锚点 |
 | 2026-12-17 | 设置中心补齐：界面语言（自动/简体中文/English）、新建画板默认文件夹、网格背景、问题反馈；全量 UI 双语化 |
-| 2026-12-17 | 上架准备：项目入 `~/Projects/light-board`，补齐 README / AGENTS / PRD / LICENSE / THIRD-PARTY-LICENSES；manifest 显示名改 `Light Board`，版本 0.1.0 |
+| 2026-12-17 | 上架准备：补齐 README / AGENTS / PRD / LICENSE / THIRD-PARTY-LICENSES；manifest 显示名改 `Light Board`，版本 0.1.0 |
 | 2026-12-17 | 健壮性修补：复制粘贴/创建副本同步平移折线 route；撤销/重做重置方向键合并；外部重载先收尾未提交编辑；形状拖拽监听可清理；PNG 缩放上限按 8192 截断 |
 | 2026-12-18 | 对齐统一规范：manifest author 改为 `rockdork` + `authorUrl`；语言判定统一 `/^zh/i`；设置文案精简并补「关于 / GitHub 仓库」；反馈入口改 GitHub Issues；README 拆分为英文 + 中文双文件并补 Settings / 已知限制；PRD/AGENTS 登记 CSS 前缀与发布约定；发布 0.1.1 |
