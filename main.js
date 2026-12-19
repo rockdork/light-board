@@ -16,6 +16,7 @@ const {
   addIcon,
   getLanguage,
   Scope,
+  Component,
 } = require("obsidian");
 
 const VIEW_TYPE = "light-board-view";
@@ -173,6 +174,16 @@ const EN_UI = {
   "放大 (Cmd/Ctrl+=)": "Zoom in (Cmd/Ctrl+=)",
   "适配视图 (Cmd/Ctrl+0)": "Fit view (Cmd/Ctrl+0)",
   "画板内查找 (Cmd/Ctrl+F)": "Find in board (Cmd/Ctrl+F)",
+  "样式模板": "Style templates",
+  "保存当前样式为模板": "Save current style as template",
+  "模板名称": "Template name",
+  "请输入模板名称": "Enter a template name",
+  "保存": "Save",
+  "删除模板": "Delete template",
+  "删除": "Delete",
+  "已保存模板：": "Template saved: ",
+  "已删除模板：": "Template deleted: ",
+  "请先选中一个节点": "Select a node first",
   "查找画板内的文字": "Find text in this board",
   "没有匹配的内容": "No matches",
   "上一处 (Shift+Enter)": "Previous match (Shift+Enter)",
@@ -461,7 +472,7 @@ const BORDER_PALETTE = [
 ];
 const BORDER_STYLE_OPTIONS = [
   { id: "solid", name: "实线" },
-  { id: "dashed", name: "虚线" },
+  { id: "builtin:dashed", name: "虚线" },
   { id: "none", name: "无边框" },
 ];
 const TEXT_COLOR_PALETTE = [
@@ -481,6 +492,15 @@ const TEXT_BG_PALETTE = [
   { id: "pink", name: "粉" },
   { id: "purple", name: "紫" },
   { id: "gray", name: "灰" },
+];
+// 样式模板：只用现有调色板，一个模板只表达一个意思
+const BUILTIN_TEMPLATES = [
+  { id: "builtin:plain", name: "素白", nameEn: "Plain", style: { fill: "default", stroke: "default", strokeStyle: "solid", textColor: "default", textBg: "none" } },
+  { id: "builtin:ink", name: "水墨", nameEn: "Ink", style: { fill: "none", stroke: "gray", strokeStyle: "solid", textColor: "default", textBg: "none" } },
+  { id: "builtin:slate", name: "石板", nameEn: "Slate", style: { fill: "gray", stroke: "default", strokeStyle: "none", textColor: "default", textBg: "none" } },
+  { id: "builtin:dashed", name: "虚线", nameEn: "Dashed", style: { fill: "default", stroke: "default", strokeStyle: "dashed", textColor: "muted", textBg: "none" } },
+  { id: "builtin:highlight", name: "重点", nameEn: "Highlight", style: { fill: "default", stroke: "default", strokeStyle: "solid", textColor: "default", textBg: "yellow" } },
+  { id: "builtin:azure", name: "青蓝", nameEn: "Azure", style: { fill: "blue", stroke: "default", strokeStyle: "solid", textColor: "blue", textBg: "none" } },
 ];
 const FILL_IDS = new Set(FILL_PALETTE.map((x) => x.id));
 const BORDER_COLOR_IDS = new Set(BORDER_PALETTE.map((x) => x.id));
@@ -601,6 +621,7 @@ const ICON_SVG = {
   close: '<path d="m6 6 12 12"/><path d="m18 6-12 12"/>',
   chevronUp: '<path d="m6 15 6-6 6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  template: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/>',
   focus: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><circle cx="12" cy="12" r="2.5"/>',
 };
 
@@ -1356,6 +1377,169 @@ function wrapCanvasText(ctx, text, maxWidth) {
 }
 
 /* ---------------- picker modal ---------------- */
+
+/* 笔记里 ![[x.lbrd]] 渲染成只读缩略图（embedRegistry 回调）：节点复用画板本身的样式类，连线画成直线，只做示意；点击打开画板 */
+function renderBoardEmbed(ctx, file) {
+  // 回调必须返回一个 Component，否则 Obsidian 会改用通用的文件卡片；渲染本身全程兜底
+  renderBoardEmbedAsync(ctx, file).catch(() => {});
+  return new BoardEmbedComponent();
+}
+
+// Obsidian 会把它 addChild 并调用 loadFile()，这里没有要加载的组件
+class BoardEmbedComponent extends Component {
+  loadFile() {}
+}
+
+async function renderBoardEmbedAsync(ctx, file) {
+  const appRef = (ctx && ctx.app) || app;
+  const sourcePath = (ctx && ctx.sourcePath) || "";
+  const host = ctx.containerEl;
+  if (!file || !host) return;
+  let doc;
+  try {
+    doc = parseDoc(await appRef.vault.read(file));
+  } catch (err) {
+    return;
+  }
+  if (!doc.nodes.length) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const n of doc.nodes) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + n.w);
+    maxY = Math.max(maxY, n.y + n.h);
+  }
+  const pad = 24;
+  const w = Math.max(1, maxX - minX + pad * 2);
+  const h = Math.max(1, maxY - minY + pad * 2);
+  const scale = Math.min(0.8, 640 / w, 360 / h);
+  host.empty();
+  host.addClass("lb-embed");
+  host.setAttribute("title", file.basename);
+  host.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    appRef.workspace.openLinkText(file.path, sourcePath, false);
+  });
+  const frame = host.createDiv({ cls: "lb-embed-canvas" });
+  frame.style.width = "100%";
+  frame.style.height = Math.round(h * scale) + "px";
+  const world = frame.createDiv({ cls: "lb-embed-world" });
+  world.style.width = w + "px";
+  world.style.height = h + "px";
+  world.style.transform = `scale(${scale})`;
+  const edges = document.createElementNS(SVG_NS, "svg");
+  edges.setAttribute("class", "lb-embed-edges");
+  edges.setAttribute("width", String(w));
+  edges.setAttribute("height", String(h));
+  edges.innerHTML =
+    '<defs><marker id="lbEmbedArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>';
+  world.appendChild(edges);
+  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+  for (const e of doc.edges) {
+    if (e.kind === "line") continue;
+    const a = byId.get(e.from);
+    const b = byId.get(e.to);
+    if (!a || !b) continue;
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", String(a.x + a.w / 2 - minX + pad));
+    line.setAttribute("y1", String(a.y + a.h / 2 - minY + pad));
+    line.setAttribute("x2", String(b.x + b.w / 2 - minX + pad));
+    line.setAttribute("y2", String(b.y + b.h / 2 - minY + pad));
+    line.setAttribute("class", "lb-embed-edge");
+    if (e.arrow !== "none") line.setAttribute("marker-end", "url(#lbEmbedArrow)");
+    if (e.arrow === "both") line.setAttribute("marker-start", "url(#lbEmbedArrow)");
+    if (e.strokeStyle === "dashed") line.setAttribute("stroke-dasharray", "6 4");
+    edges.appendChild(line);
+    if (e.label) {
+      const t = document.createElementNS(SVG_NS, "text");
+      t.setAttribute("x", String((a.x + a.w / 2 + b.x + b.w / 2) / 2 - minX + pad));
+      t.setAttribute("y", String((a.y + a.h / 2 + b.y + b.h / 2) / 2 - minY + pad - 4));
+      t.setAttribute("class", "lb-embed-edge-label");
+      t.textContent = e.label;
+      edges.appendChild(t);
+    }
+  }
+  for (const n of doc.nodes) {
+    const node = world.createDiv({ cls: "lb-node" });
+    node.addClass("lb-color-" + (n.color || "default"));
+    if (n.type === "frame") {
+      node.addClass("lb-type-frame");
+      const label = node.createDiv({ cls: "lb-frame-label" });
+      label.createSpan({ cls: "lb-frame-label-text", text: n.text || __t("分区") });
+      node.createDiv({ cls: "lb-frame-body" });
+    } else {
+      node.addClass("lb-type-shape", "lb-shape-" + (n.type === "note" ? "note" : n.shape));
+      if (FILL_IDS.has(n.fill)) node.addClass("lb-fill-" + n.fill);
+      if (BORDER_COLOR_IDS.has(n.stroke)) node.addClass("lb-stroke-" + n.stroke);
+      if (BORDER_STYLE_IDS.has(n.strokeStyle)) node.addClass("lb-border-" + n.strokeStyle);
+      if (TEXT_COLOR_IDS.has(n.textColor)) node.addClass("lb-textcolor-" + n.textColor);
+      if (TEXT_BG_IDS.has(n.textBg)) node.addClass("lb-textbg-" + n.textBg);
+      const boxKey = n.type === "note" ? "note" : ["rect", "pill", "note"].includes(n.shape) ? n.shape : "rect";
+      node.createDiv({ cls: "lb-shape-box lb-shape-box-" + boxKey });
+      const text = node.createDiv({ cls: "lb-node-text" });
+      text.createSpan({
+        cls: "lb-text-inner",
+        text: n.type === "note" && n.file ? n.file.split("/").pop().replace(/\.md$/i, "") : n.text || "",
+      });
+    }
+    node.style.left = n.x - minX + pad + "px";
+    node.style.top = n.y - minY + pad + "px";
+    node.style.width = n.w + "px";
+    node.style.height = n.h + "px";
+  }
+
+}
+
+class TemplateNameModal extends Modal {
+  constructor(app, plugin, node) {
+    super(app);
+    this.plugin = plugin;
+    this.node = node;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("lb-tpl-modal");
+    contentEl.createEl("h3", { text: __t("保存当前样式为模板") });
+    const input = contentEl.createEl("input", {
+      cls: "lb-tpl-input",
+      attr: { type: "text", placeholder: __t("模板名称"), value: "" },
+    });
+    const actions = contentEl.createDiv({ cls: "lb-mm-actions" });
+    actions.createEl("button", { attr: { type: "button" }, text: __t("取消") }).addEventListener("click", () => this.close());
+    const ok = actions.createEl("button", { cls: "mod-cta", attr: { type: "button" }, text: __t("保存") });
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) {
+        input.focus();
+        return;
+      }
+      const list = Array.isArray(this.plugin.settings.styleTemplates) ? this.plugin.settings.styleTemplates : [];
+      const keys = ["fill", "stroke", "strokeStyle", "textColor", "textBg"];
+      const style = {};
+      for (const k of keys) if (this.node[k] != null) style[k] = this.node[k];
+      list.push({ id: "tpl_" + Date.now().toString(36), name, style });
+      this.plugin.settings.styleTemplates = list;
+      this.plugin.saveSettings();
+      new Notice(__t("已保存模板：") + name);
+      this.close();
+    };
+    ok.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.close();
+      }
+    });
+    window.requestAnimationFrame(() => input.focus());
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+}
 
 class MermaidModal extends Modal {
   constructor(app, view) {
@@ -4423,6 +4607,16 @@ class LightBoardView extends FileView {
       return item;
     };
 
+    // 0. 样式模板
+    const tpl = addPopoverItem(tb, "template", __t("样式模板"), (b) => {
+      b.appendChild(this.makeIcon("template"));
+    });
+    tpl.pop.addClass("lb-nt-templates");
+    const tplBtnClick = tpl.btn;
+    tplBtnClick.addEventListener("click", () => this.buildTemplatePopover());
+    this.ntTemplatePop = tpl.pop;
+    tb.insertBefore(tpl.item, tb.firstChild);
+
     // 1. 切换形状
     const shapeItem = addPopoverItem(tb, "shape", __t("切换形状"), (b) => {}).item;
     // shapeItem contains button + pop; rebuild pop as shape options
@@ -4511,6 +4705,76 @@ class LightBoardView extends FileView {
     textGroup.createDiv({ cls: "lb-nt-sep" });
     addColorPalette(textGroup, "textColor", __t("文字颜色"), "textColor", "textColor", TEXT_COLOR_PALETTE, "glyph");
     addColorPalette(textGroup, "textBg", __t("文字底色"), "textBg", "textBg", TEXT_BG_PALETTE, "textBg");
+  }
+
+  styleTemplateList() {
+    const saved = Array.isArray(this.plugin.settings.styleTemplates) ? this.plugin.settings.styleTemplates : [];
+    return BUILTIN_TEMPLATES.concat(saved.filter((t) => t && t.id && t.style && typeof t.style === "object"));
+  }
+
+  buildTemplatePopover() {
+    const pop = this.ntTemplatePop;
+    if (!pop) return;
+    pop.empty();
+    const grid = pop.createDiv({ cls: "lb-tpl-grid" });
+    for (const t of this.styleTemplateList()) {
+      const btn = grid.createEl("button", {
+        cls: "lb-tpl",
+        attr: { type: "button", title: t.nameEn ? __t(t.name, t.nameEn) : t.name, "aria-label": t.nameEn ? __t(t.name, t.nameEn) : t.name },
+      });
+      const prev = btn.createSpan({ cls: "lb-node lb-tpl-prev" });
+      const st = t.style || {};
+      if (FILL_IDS.has(st.fill)) prev.addClass("lb-fill-" + st.fill);
+      if (BORDER_COLOR_IDS.has(st.stroke)) prev.addClass("lb-stroke-" + st.stroke);
+      if (st.strokeStyle === "dashed") prev.addClass("lb-border-dashed");
+      if (st.strokeStyle === "none") prev.addClass("lb-border-none");
+      if (TEXT_COLOR_IDS.has(st.textColor)) prev.addClass("lb-textcolor-" + st.textColor);
+      prev.createSpan({ cls: "lb-shape-box lb-shape-box-rect" });
+      const tEl = prev.createSpan({ cls: "lb-tpl-t", text: "A" });
+      if (TEXT_BG_IDS.has(st.textBg) && st.textBg !== "none") tEl.addClass("lb-textbg-" + st.textBg);
+      btn.createSpan({ cls: "lb-tpl-name", text: t.nameEn ? __t(t.name, t.nameEn) : t.name });
+      if (!t.id.startsWith("builtin:")) {
+        const del = btn.createEl("button", {
+          cls: "lb-tpl-del",
+          attr: { type: "button", title: __t("删除模板"), "aria-label": __t("删除模板") },
+        });
+        del.appendChild(this.makeIcon("close"));
+        del.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const menu = new Menu();
+          menu.addItem((m) =>
+            m.setTitle(__t(`删除模板「${t.name}」`, `Delete template "${t.name}"`)).setIcon("trash").onClick(async () => {
+              this.plugin.settings.styleTemplates = this.plugin.settings.styleTemplates.filter((x) => x.id !== t.id);
+              await this.plugin.saveSettings();
+              new Notice(__t("已删除模板：") + t.name);
+              this.buildTemplatePopover();
+            })
+          );
+          menu.showAtMouseEvent(e);
+        });
+      }
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.applyNodePatch(Object.assign({}, t.style));
+        this.closeNodePopovers();
+      });
+    }
+    pop.createDiv({ cls: "lb-tpl-sep" });
+    const save = pop.createEl("button", {
+      cls: "lb-nt-style-opt lb-tpl-save",
+      attr: { type: "button" },
+    });
+    save.createSpan({ text: __t("保存当前样式为模板") });
+    save.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.closeNodePopovers();
+      const target = this.nodeToolbarTargets()[0];
+      if (!target) {
+        new Notice(__t("请先选中一个节点"));
+        return;
+      }
+      new TemplateNameModal(this.app, this.plugin, target).open();
+    });
   }
 
   toggleNodePopover(item) {
@@ -7694,6 +7958,16 @@ class LightBoardPlugin extends Plugin {
     addIcon("light-board-icon", PLUGIN_ICON);
     this.registerView(VIEW_TYPE, (leaf) => new LightBoardView(leaf, this));
     this.registerExtensions(BOARD_EXTS, VIEW_TYPE);
+    // 笔记里 ![[x.lbrd]] 由 Obsidian 的 embedRegistry 回调渲染成缩略图
+    const registry = this.app.embedRegistry;
+    if (registry && typeof registry.registerExtension === "function") {
+      for (const ext of BOARD_EXTS) registry.registerExtension(ext, (el, ctx) => renderBoardEmbed(el, ctx));
+      this.register(() => {
+        if (typeof registry.unregisterExtension === "function") {
+          for (const ext of BOARD_EXTS) registry.unregisterExtension(ext);
+        }
+      });
+    }
     this.api = this.buildAiApi();
     this.ribbonIcon = this.addRibbonIcon("light-board-icon", __t("新建画板"), () => this.createNewBoard());
     this.registerBoardCommands();
@@ -7723,7 +7997,7 @@ class LightBoardPlugin extends Plugin {
   async loadSettings() {
     const data = (await this.loadData()) || {};
     this.settings = Object.assign(
-      { gridBackground: true, newFileFolder: "", language: "auto" },
+      { gridBackground: true, newFileFolder: "", language: "auto", styleTemplates: [] },
       data
     );
     if (!["auto", "zh", "en"].includes(this.settings.language)) this.settings.language = "auto";
@@ -8242,6 +8516,7 @@ module.exports = LightBoardPlugin;
 module.exports._test = {
   parseDoc,
   toMermaid,
+  renderBoardEmbedAsync,
   serializeDoc,
   emptyDoc,
   edgeGeometry,

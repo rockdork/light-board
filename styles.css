@@ -2971,3 +2971,150 @@
   box-shadow: none;
   background: transparent;
 }
+
+/* ---------- 样式模板 ---------- */
+.lb-node-toolbar .lb-nt-pop.lb-nt-templates {
+  flex-direction: column;
+  gap: 6px;
+  width: 214px;
+}
+.lb-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.lb-tpl {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px 5px;
+  border-radius: 7px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.lb-tpl:hover {
+  background: var(--background-modifier-hover);
+}
+.lb-tpl-prev {
+  position: relative;
+  display: block;
+  width: 52px;
+  height: 30px;
+  box-shadow: none;
+  cursor: pointer;
+}
+.lb-tpl-prev .lb-shape-box {
+  border-radius: 5px;
+  box-shadow: none;
+}
+.lb-tpl-t {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--lb-text-color, var(--text-normal));
+}
+.lb-tpl-t.lb-textbg-none {
+  background: transparent;
+}
+.lb-tpl-t[class*="lb-textbg-"]:not(.lb-textbg-none) {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--lb-text-bg, transparent);
+}
+.lb-tpl-name {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.lb-tpl-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.lb-tpl:hover .lb-tpl-del {
+  display: flex;
+}
+.lb-tpl-sep {
+  height: 1px;
+  background: var(--background-modifier-border);
+}
+.lb-tpl-save {
+  justify-content: center;
+  width: 100%;
+}
+.lb-tpl-input {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+/* ---------- 笔记里嵌入的画板缩略图 ---------- */
+.lb-embed {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  overflow: hidden;
+  cursor: pointer;
+}
+.lb-embed:hover {
+  border-color: var(--background-modifier-border-hover);
+}
+.lb-embed-canvas {
+  position: relative;
+  overflow: hidden;
+}
+.lb-embed-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.lb-embed-world .lb-node {
+  cursor: default;
+}
+.lb-embed-world .lb-shape-box {
+  box-shadow: none;
+}
+.lb-embed-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.lb-embed-edge {
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  fill: none;
+}
+.lb-embed-edge-label {
+  fill: var(--text-muted);
+  font-size: 12px;
+  text-anchor: middle;
+}
+#lbEmbedArrow path {
+  fill: var(--text-muted);
+}
