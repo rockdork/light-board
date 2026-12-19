@@ -2908,3 +2908,66 @@
 .lb-shape-group.is-open::after {
   pointer-events: auto;
 }
+
+/* ---------- 画板内查找 / 聚焦选中 ---------- */
+.lb-findbar {
+  top: 12px;
+  left: 50%;
+  display: none;
+  transform: translateX(-50%);
+  gap: 3px;
+  padding: 4px 6px;
+}
+.lb-findbar.is-open {
+  display: flex;
+}
+.lb-find-icon {
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 6px;
+  color: var(--text-muted);
+}
+.lb-find-input {
+  width: 220px;
+  height: 30px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 13px;
+  outline: none;
+  box-shadow: none;
+}
+.lb-find-input::placeholder {
+  color: var(--text-faint);
+}
+.lb-find-count {
+  min-width: 52px;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  white-space: nowrap;
+}
+/* 查找 / 聚焦时，不在保留名单里的节点与连线变暗 */
+.lb-node.is-dim {
+  opacity: 0.18;
+}
+.lb-edge.is-dim {
+  opacity: 0.18;
+}
+.lb-node.is-find-current {
+  outline: 2px solid var(--lb-accent);
+  outline-offset: 3px;
+}
+.lb-edge.is-find-current .lb-edge-path {
+  stroke: var(--lb-accent);
+}
+.lb-find-input:focus,
+.lb-find-input:focus-visible {
+  outline: none;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+}

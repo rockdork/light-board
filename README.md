@@ -14,11 +14,12 @@ Keywords: Obsidian whiteboard, infinite canvas, shapes, sticky notes, note cards
 - **Connectors**: straight, elbow and curve connectors with optional labels, arrows, line style and color; free lines also supported. Drag connector anchors on node edges, drag the round handle on an elbow segment to fix its routing, or reset routing from the context menu
 - **Direct resizing**: every selected shape, sticky note, text, note card and frame has corner handles as well as draggable edges on all four sides
 - **Editing**: inline text editing, alignment guides and snapping, marquee selection, copy / paste / duplicate, layer ordering, undo / redo, auto-save
+- **Find & focus**: `Cmd/Ctrl+F` searches the board, highlighting matching nodes / connector labels and dimming the rest; Enter jumps to the next match. Select nodes and choose **Focus selection** to zoom to them and dim everything else; Esc exits
 - **Import / export**: Mermaid flowcharts, state diagrams and `subgraph` blocks become native board elements; import draw.io files; export the board as PNG
 - **Customizable canvas**: dot grid background (also toggleable from the board's More menu), zoom / pan / fit view, keyboard shortcuts
 - **Bilingual interface**: follows Obsidian's language by default — Simplified Chinese shows Chinese, all other languages show English. You can also force 简体中文 or English in plugin settings
 - **Settings**: interface language, default folder for new boards, grid background, feedback (GitHub Issues), and about / GitHub repository
-- **AI friendly format**: `.lbrd` is plain JSON with a documented schema; an `app.plugins.plugins["light-board"].api` bridge lets scripts read, draw, check and export boards
+- **AI friendly format**: `.lbrd` is plain JSON with a documented schema; an `app.plugins.plugins["light-board"].api` bridge lets scripts read, draw, check and export boards, and convert a board back to Mermaid
 
 ## Installation
 

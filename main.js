@@ -15,6 +15,7 @@ const {
   normalizePath,
   addIcon,
   getLanguage,
+  Scope,
 } = require("obsidian");
 
 const VIEW_TYPE = "light-board-view";
@@ -171,6 +172,15 @@ const EN_UI = {
   "缩放比例，点击重置为 100%": "Zoom level, click to reset to 100%",
   "放大 (Cmd/Ctrl+=)": "Zoom in (Cmd/Ctrl+=)",
   "适配视图 (Cmd/Ctrl+0)": "Fit view (Cmd/Ctrl+0)",
+  "画板内查找 (Cmd/Ctrl+F)": "Find in board (Cmd/Ctrl+F)",
+  "查找画板内的文字": "Find text in this board",
+  "没有匹配的内容": "No matches",
+  "上一处 (Shift+Enter)": "Previous match (Shift+Enter)",
+  "下一处 (Enter)": "Next match (Enter)",
+  "关闭查找 (Esc)": "Close find (Esc)",
+  "聚焦选中": "Focus selection",
+  "聚焦选中：放大到选中内容，其余变暗，Esc 退出": "Focus selection: zoom to the selection and dim the rest. Press Esc to exit",
+  "先选中要聚焦的节点": "Select some nodes to focus on first",
   "空格 / 抓手 平移 · ⌘/Ctrl+滚轮 缩放 · 双击编辑 · 悬停/拖动蓝点连线": "Space / Pan tool to move · ⌘/Ctrl+wheel to zoom · double-click to edit · hover / drag blue dots to connect",
   "拖动分区边线调大小": "Drag a frame edge to resize",
   "未指定笔记": "No note selected",
@@ -587,6 +597,11 @@ const ICON_SVG = {
   more: '<circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
   grid: '<circle cx="6" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="6" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="6" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="18" cy="18" r="1.2" fill="currentColor" stroke="none"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20.5 20.5-4.9-4.9"/>',
+  close: '<path d="m6 6 12 12"/><path d="m18 6-12 12"/>',
+  chevronUp: '<path d="m6 15 6-6 6 6"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  focus: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><circle cx="12" cy="12" r="2.5"/>',
 };
 
 const PLUGIN_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="7" height="5" rx="1.5"/><rect x="14.5" y="15" width="7" height="5" rx="1.5"/><path d="M9.5 6.5c5.5 0 2 10 5 10"/></svg>`;
@@ -2277,6 +2292,57 @@ function parseMermaidState(lines) {
   return { direction, nodes: [...nodes.values()], edges, frames: [] };
 }
 
+/* 画板 → Mermaid flowchart 文本。分区（按节点中心是否落在分区内）转成 subgraph；
+   独立直线（kind=line）没有两端节点，无法表达，跳过。 */
+function toMermaid(doc) {
+  const nodes = (doc && Array.isArray(doc.nodes) ? doc.nodes : []).filter((n) => n && n.id);
+  const edges = (doc && Array.isArray(doc.edges) ? doc.edges : []).filter((e) => e && e.id && e.kind !== "line");
+  const idOf = new Map();
+  nodes.forEach((n, i) => idOf.set(n.id, "n" + (i + 1)));
+  const esc = (s) =>
+    String(s == null ? "" : s)
+      .replace(/\r?\n/g, "<br/>")
+      .replace(/"/g, "#quot;");
+  const lineOf = (n) => {
+    const id = idOf.get(n.id);
+    const label = n.type === "note" && n.file ? n.file.split("/").pop().replace(/\.md$/i, "") : n.text;
+    const text = JSON.stringify(esc(label || id));
+    if (n.type === "shape" && n.shape === "diamond") return `${id}{${text}}`;
+    if (n.type === "shape" && n.shape === "pill") return `${id}([${text}])`;
+    return `${id}[${text}]`;
+  };
+  const frames = nodes.filter((n) => n.type === "frame");
+  const owner = new Map();
+  for (const n of nodes) {
+    if (n.type === "frame") continue;
+    const cx = n.x + n.w / 2;
+    const cy = n.y + n.h / 2;
+    let best = null;
+    for (const f of frames) {
+      if (cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h) {
+        if (!best || f.w * f.h < best.w * best.h) best = f;
+      }
+    }
+    if (best) owner.set(n.id, best.id);
+  }
+  const out = ["flowchart TB"];
+  const loose = nodes.filter((n) => n.type !== "frame" && !owner.has(n.id));
+  for (const n of loose) out.push("  " + lineOf(n));
+  frames.forEach((f, i) => {
+    out.push(`  subgraph s${i + 1}[${JSON.stringify(esc(f.text || __t("分区")))}]`);
+    for (const n of nodes) if (owner.get(n.id) === f.id) out.push("    " + lineOf(n));
+    out.push("  end");
+  });
+  for (const e of edges) {
+    if (!idOf.has(e.from) || !idOf.has(e.to)) continue;
+    const dashed = e.strokeStyle === "dashed";
+    const arrow = e.arrow === "both" ? (dashed ? "<-.->" : "<-->") : e.arrow === "none" ? (dashed ? "-.-" : "---") : dashed ? "-.->" : "-->";
+    const label = e.label ? `|${esc(e.label)}|` : "";
+    out.push(`  ${idOf.get(e.from)} ${arrow}${label} ${idOf.get(e.to)}`);
+  }
+  return out.join("\n");
+}
+
 function parseMermaid(text) {
   const raw = String(text == null ? "" : text).replace(/\r\n?/g, "\n");
   const lines = [];
@@ -2446,6 +2512,15 @@ class LightBoardView extends FileView {
     this.loadSeq = 0;
     this.renderSeq = 0;
     this.keydownBound = false;
+
+    // 画板内查找 / 聚焦选中：dimState 存需要保持清晰的节点与连线，其余元素变暗
+    this.findEl = null;
+    this.findInput = null;
+    this.findCountEl = null;
+    this.findOpen = false;
+    this.findQuery = "";
+    this.findIndex = -1;
+    this.dimState = null;
   }
 
   getViewType() {
@@ -2464,6 +2539,7 @@ class LightBoardView extends FileView {
   /* ---------- lifecycle ---------- */
 
   async onClose() {
+    this.syncFindScope(false);
     this.commitTextEdit();
     this.commitLabelEdit();
     await this.flushSave();
@@ -2523,6 +2599,7 @@ class LightBoardView extends FileView {
     this.lastSavedText = "";
 
     this.buildShell();
+    this.bindFindScope();
 
     let text = "";
     try {
@@ -2866,6 +2943,21 @@ class LightBoardView extends FileView {
       this.toggleGridBackground();
     });
     this.moreMenu.createDiv({ cls: "lb-more-sep" });
+    const findBtn = makeMoreItem("search", __t("画板内查找 (Cmd/Ctrl+F)"));
+    findBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.closeMoreMenu();
+      this.openFind();
+    });
+    const focusBtn = makeMoreItem("focus", __t("聚焦选中"));
+    focusBtn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      this.closeMoreMenu();
+      this.focusSelection();
+    });
+    this.moreMenu.createDiv({ cls: "lb-more-sep" });
     const importBtn = makeMoreItem("importFile", __t("导入 draw.io"));
     importBtn.addEventListener("click", (ev) => {
       ev.preventDefault();
@@ -2939,6 +3031,7 @@ class LightBoardView extends FileView {
     this.applyGridBackground();
     this.buildNodeToolbar();
     this.buildEdgeToolbar();
+    this.buildFindBar();
   }
 
   attachShapeToolDrag(btn, shape) {
@@ -3364,6 +3457,7 @@ class LightBoardView extends FileView {
     this.clearGuides();
     this.renderNodes();
     this.renderEdges();
+    this.applyDim();
     this.applyTransformNow();
     this.updateToolbar();
     this.updateNodeToolbar();
@@ -3834,6 +3928,7 @@ class LightBoardView extends FileView {
 
   fitView() {
     if (!this.areaEl) return;
+    if (this.dimState && this.dimState.kind === "focus") this.clearDim();
     const r = this.areaEl.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return;
     if (this.doc.nodes.length === 0) {
@@ -3860,6 +3955,224 @@ class LightBoardView extends FileView {
     this.tx = (r.width - bw * this.scale) / 2 - minX * this.scale;
     this.ty = (r.height - bh * this.scale) / 2 - minY * this.scale;
     this.applyTransformNow();
+  }
+
+  /* ---------- 画板内查找 / 聚焦选中 ---------- */
+
+  zoomToRect(minX, minY, maxX, maxY, opts) {
+    if (!this.areaEl) return;
+    const r = this.areaEl.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return;
+    const o = opts || {};
+    const pad = o.pad != null ? o.pad : 80;
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const fit = Math.min((r.width - pad * 2) / bw, (r.height - pad * 2) / bh);
+    this.scale = clamp(fit, MIN_ZOOM, o.maxScale != null ? o.maxScale : 1.2);
+    this.tx = (r.width - bw * this.scale) / 2 - minX * this.scale;
+    this.ty = (r.height - bh * this.scale) / 2 - minY * this.scale;
+    this.applyTransformNow();
+  }
+
+  // 画板是当前标签页时，把 ⌘/Ctrl+F 接给画板查找（压过 Obsidian 的「搜索当前文件」）；离开标签页即让出
+  bindFindScope() {
+    if (this.findScopeHook) return;
+    this.findScopeHook = true;
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncFindScope()));
+    this.syncFindScope();
+  }
+
+  syncFindScope(active) {
+    const isActive =
+      active != null ? active : !!(this.app.workspace.activeLeaf && this.app.workspace.activeLeaf.view === this);
+    if (isActive && !this.findScope && this.findEl) {
+      const scope = new Scope(this.app.scope);
+      scope.register(["Mod"], "f", (evt) => {
+        evt.preventDefault();
+        this.openFind();
+        return false;
+      });
+      this.app.keymap.pushScope(scope);
+      this.findScope = scope;
+    } else if (!isActive && this.findScope) {
+      this.app.keymap.popScope(this.findScope);
+      this.findScope = null;
+    }
+  }
+
+  buildFindBar() {
+    const bar = this.contentEl.createDiv({ cls: "lb-toolbar lb-findbar" });
+    const icon = bar.createSpan({ cls: "lb-find-icon" });
+    icon.appendChild(this.makeIcon("search"));
+    this.findInput = bar.createEl("input", {
+      cls: "lb-find-input",
+      attr: { type: "text", placeholder: __t("查找画板内的文字"), spellcheck: "false", "aria-label": __t("查找画板内的文字") },
+    });
+    this.findCountEl = bar.createSpan({ cls: "lb-find-count" });
+    const navBtn = (iconId, label) => {
+      const btn = bar.createEl("button", {
+        cls: "lb-tbtn",
+        attr: { type: "button", "aria-label": label, title: label },
+      });
+      btn.appendChild(this.makeIcon(iconId));
+      return btn;
+    };
+    const prevBtn = navBtn("chevronUp", __t("上一处 (Shift+Enter)"));
+    prevBtn.addEventListener("click", () => this.revealFindHit(-1));
+    const nextBtn = navBtn("chevronDown", __t("下一处 (Enter)"));
+    nextBtn.addEventListener("click", () => this.revealFindHit(1));
+    const closeBtn = navBtn("close", __t("关闭查找 (Esc)"));
+    closeBtn.addEventListener("click", () => this.closeFind());
+    this.findInput.addEventListener("input", () => this.updateFind());
+    this.findInput.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.revealFindHit(e.shiftKey ? -1 : 1);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeFind();
+      }
+    });
+    this.findEl = bar;
+  }
+
+  openFind(query) {
+    if (!this.findEl) return;
+    this.findOpen = true;
+    this.findEl.addClass("is-open");
+    if (typeof query === "string") this.findInput.value = query;
+    this.updateFind();
+    this.findInput.focus();
+    this.findInput.select();
+  }
+
+  closeFind() {
+    this.findOpen = false;
+    if (this.findEl) this.findEl.removeClass("is-open");
+    if (this.dimState && this.dimState.kind === "find") this.clearDim();
+    this.areaEl?.focus({ preventScroll: true });
+  }
+
+  // 多个关键词用空格隔开表示“都要包含”；命中的节点高亮，其余元素变暗
+  updateFind() {
+    if (!this.findInput || !this.findCountEl) return;
+    const q = this.findInput.value.trim();
+    this.findQuery = q;
+    if (!q) {
+      if (this.dimState && this.dimState.kind === "find") this.clearDim();
+      this.findCountEl.textContent = "";
+      return;
+    }
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const match = (s) => {
+      const hay = String(s || "").toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    };
+    const keepNodes = new Set();
+    const keepEdges = new Set();
+    const hits = [];
+    for (const n of this.doc.nodes) {
+      const name = n.type === "note" && n.file ? n.file.split("/").pop() : "";
+      if (match([n.text, name].join("\n"))) {
+        keepNodes.add(n.id);
+        hits.push({ kind: "node", id: n.id, x: n.x, y: n.y });
+      }
+    }
+    const map = this.nodeMap();
+    for (const e of this.doc.edges) {
+      if (match(e.label)) {
+        keepEdges.add(e.id);
+        const geo = edgeGeometry(e, map);
+        hits.push({ kind: "edge", id: e.id, x: geo ? geo.mid.x : 0, y: geo ? geo.mid.y : 0 });
+      } else if (keepNodes.has(e.from) && keepNodes.has(e.to)) {
+        keepEdges.add(e.id);
+      }
+    }
+    hits.sort((a, b) => a.y - b.y || a.x - b.x);
+    const prev = this.findHits && this.findIndex >= 0 ? this.findHits[this.findIndex] : null;
+    this.findHits = hits;
+    this.findIndex = prev ? hits.findIndex((h) => h.kind === prev.kind && h.id === prev.id) : -1;
+    this.dimState = { kind: "find", keepNodes, keepEdges };
+    this.findCountEl.textContent = this.findCountText();
+    this.applyDim();
+  }
+
+  findCountText() {
+    const n = this.findHits ? this.findHits.length : 0;
+    if (!n) return __t("没有匹配的内容");
+    return this.findIndex >= 0 ? `${this.findIndex + 1}/${n}` : __t(`共 ${n} 处`, `${n} matches`);
+  }
+
+  revealFindHit(dir) {
+    const hits = this.findHits || [];
+    if (!hits.length) return;
+    this.findIndex =
+      this.findIndex < 0 ? (dir > 0 ? 0 : hits.length - 1) : (this.findIndex + dir + hits.length) % hits.length;
+    const h = hits[this.findIndex];
+    if (h.kind === "node") {
+      const n = this.findNode(h.id);
+      if (!n) return;
+      this.zoomToRect(n.x, n.y, n.x + n.w, n.y + n.h, { pad: 160, maxScale: 1 });
+    } else {
+      const e = this.findEdge(h.id);
+      const geo = e ? edgeGeometry(e, this.nodeMap()) : null;
+      if (!geo) return;
+      this.zoomToRect(geo.mid.x - 60, geo.mid.y - 40, geo.mid.x + 60, geo.mid.y + 40, { pad: 160, maxScale: 1 });
+    }
+    this.findCountEl.textContent = this.findCountText();
+    this.applyDim();
+  }
+
+  // 放大到选中内容并让其余元素变暗；Esc 或「适配视图」退出
+  focusSelection() {
+    if (!this.loadedOnce || this.loadError) return false;
+    if (!this.selectedNodes.size) {
+      new Notice(__t("先选中要聚焦的节点"));
+      return false;
+    }
+    if (this.findOpen) this.closeFind();
+    const keepNodes = new Set(this.selectedNodes);
+    const keepEdges = new Set();
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const id of keepNodes) {
+      const n = this.findNode(id);
+      if (!n) continue;
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    }
+    if (!Number.isFinite(minX)) return false;
+    for (const e of this.doc.edges) {
+      if (keepNodes.has(e.from) || keepNodes.has(e.to)) keepEdges.add(e.id);
+    }
+    this.dimState = { kind: "focus", keepNodes, keepEdges };
+    this.applyDim();
+    this.zoomToRect(minX, minY, maxX, maxY, { pad: 80, maxScale: 1.2 });
+    return true;
+  }
+
+  applyDim() {
+    const ds = this.dimState;
+    const cur =
+      ds && ds.kind === "find" && this.findHits && this.findIndex >= 0 ? this.findHits[this.findIndex] : null;
+    this.nodeEls.forEach((el, id) => {
+      el.classList.toggle("is-dim", !!ds && !ds.keepNodes.has(id));
+      el.classList.toggle("is-find-current", !!cur && cur.kind === "node" && cur.id === id);
+    });
+    this.edgeEls.forEach((els, id) => {
+      els.g.classList.toggle("is-dim", !!ds && !ds.keepEdges.has(id));
+      els.g.classList.toggle("is-find-current", !!cur && cur.kind === "edge" && cur.id === id);
+    });
+  }
+
+  clearDim() {
+    this.dimState = null;
+    this.findHits = [];
+    this.findIndex = -1;
+    if (this.findCountEl && this.findOpen) this.findCountEl.textContent = this.findCountText();
+    this.applyDim();
   }
 
   onWheel(e) {
@@ -6945,6 +7258,7 @@ class LightBoardView extends FileView {
             .onClick(() => this.removeFrameKeepContent(node.id))
         );
         menu.addSeparator();
+        this.addFocusMenuItem(menu);
         menu.addItem((m) =>
           m.setTitle(__t("复制 (Cmd/Ctrl+C)")).setIcon("copy").onClick(() => this.copySelection())
         );
@@ -6974,6 +7288,7 @@ class LightBoardView extends FileView {
       menu.addSeparator();
       this.addLayerMenuItems(menu);
       menu.addSeparator();
+      this.addFocusMenuItem(menu);
       menu.addItem((m) =>
         m.setTitle(__t("复制 (Cmd/Ctrl+C)")).setIcon("copy").onClick(() => this.copySelection())
       );
@@ -7074,8 +7389,15 @@ class LightBoardView extends FileView {
       m.setTitle(__t("在此新建文本")).setIcon("type").onClick(() => this.createShapeAt("text", pt))
     );
     menu.addSeparator();
+    if (this.selectedNodes.size) this.addFocusMenuItem(menu);
     menu.addItem((m) => m.setTitle(__t("适配视图")).setIcon("maximize").onClick(() => this.fitView()));
     menu.showAtMouseEvent(e);
+  }
+
+  addFocusMenuItem(menu) {
+    menu.addItem((m) =>
+      m.setTitle(__t("聚焦选中")).setIcon("crosshair").onClick(() => this.focusSelection())
+    );
   }
 
   createShapeAt(shape, pt) {
@@ -7319,6 +7641,8 @@ class LightBoardView extends FileView {
       const hadInteraction = !!this.interaction;
       this.cancelInteraction();
       if (this.tool !== "select") this.setTool("select");
+      else if (this.findOpen) this.closeFind();
+      else if (this.dimState) this.clearDim();
       else if (!hadInteraction) this.clearSelection();
       return;
     }
@@ -7351,9 +7675,12 @@ class LightBoardView extends FileView {
     if (this.editingLabel) this.commitLabelEdit();
     if (this.interaction) this.cancelInteraction();
     if (!this.worldEl) return;
+    const findOpen = this.findOpen;
+    const findQuery = this.findInput ? this.findInput.value : this.findQuery;
     this.buildShell();
     this.renderAll();
     this.applyGridBackground();
+    if (findOpen) this.openFind(findQuery);
     this.areaEl?.focus({ preventScroll: true });
   }
 }
@@ -7412,6 +7739,8 @@ class LightBoardPlugin extends Plugin {
       "auto-layout",
       "mermaid-draw",
       "fit-view",
+      "find-in-board",
+      "focus-selection",
       "import-drawio",
       "export-image",
     ];
@@ -7448,6 +7777,26 @@ class LightBoardPlugin extends Plugin {
         const view = this.getActiveView();
         if (!view) return false;
         if (!checking) view.fitView();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "find-in-board",
+      name: __t("画板内查找 (Cmd/Ctrl+F)"),
+      checkCallback: (checking) => {
+        const view = this.getActiveView();
+        if (!view) return false;
+        if (!checking) view.openFind();
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "focus-selection",
+      name: __t("聚焦选中"),
+      checkCallback: (checking) => {
+        const view = this.getActiveView();
+        if (!view || !view.selectedNodes.size) return false;
+        if (!checking) view.focusSelection();
         return true;
       },
     });
@@ -7675,6 +8024,15 @@ class LightBoardPlugin extends Plugin {
           return { ok: false, error: msg(err) };
         }
       },
+      toMermaid: async (options) => {
+        try {
+          const path = resolvePath((options || {}).path);
+          const { doc } = await load(path);
+          return { ok: true, path, mermaid: toMermaid(doc), nodeCount: doc.nodes.length, edgeCount: doc.edges.length };
+        } catch (err) {
+          return { ok: false, error: msg(err) };
+        }
+      },
       exportPng: async (options) => {
         try {
           const opts = options || {};
@@ -7883,6 +8241,7 @@ class LightBoardSettingTab extends PluginSettingTab {
 module.exports = LightBoardPlugin;
 module.exports._test = {
   parseDoc,
+  toMermaid,
   serializeDoc,
   emptyDoc,
   edgeGeometry,

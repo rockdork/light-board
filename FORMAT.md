@@ -33,6 +33,7 @@ API 方法（都在 `app.plugins.plugins["light-board"].api` 下，统一返回 
 | `draw(spec)` | 写入节点和连线；`nodes` 没给坐标时自动排版 |
 | `layout({ path?, direction?, gapX?, gapY? })` | 重新排列已有画板（会清掉连线的固定出边/入边，让走线自动选边） |
 | `check({ path? })` | 检查节点重叠、悬空连线、重复连线，返回问题列表 |
+| `toMermaid({ path? })` | 把画板转成 Mermaid flowchart 文本（分区 → subgraph，连线说明 → `\|说明\|`，虚线 / 双向箭头保留；独立直线无法表达会跳过），返回的文本可直接再 `draw` / 导入 |
 | `exportPng({ path?, out, settleMs? })` | 导出 2 倍 PNG 到指定路径，方便用看图工具确认效果 |
 
 `path` 是仓库内相对路径，如 `画板.lbrd`、`工作区/流程.lbrd`；画板没打开时 `draw` 默认会在新标签页打开它（`open: false` 可关闭）。在已打开的画板里写入会走撤销栈，可 `⌘Z` 撤回，并立即保存。
