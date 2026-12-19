@@ -3021,10 +3021,7 @@
   line-height: 1;
   color: var(--lb-text-color, var(--text-normal));
 }
-.lb-tpl-t.lb-textbg-none {
-  background: transparent;
-}
-.lb-tpl-t[class*="lb-textbg-"]:not(.lb-textbg-none) {
+.lb-tpl-prev[class*="lb-textbg-"]:not(.lb-textbg-none) .lb-tpl-t {
   padding: 0 3px;
   border-radius: 3px;
   background: var(--lb-text-bg, transparent);
@@ -3117,4 +3114,24 @@
 }
 #lbEmbedArrow path {
   fill: var(--text-muted);
+}
+
+.lb-node-toolbar .lb-nt-item.is-pop-left > .lb-nt-pop {
+  left: 0;
+  transform: none;
+}
+.lb-node-toolbar .lb-nt-item.is-pop-right > .lb-nt-pop {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+/* 查找条居中，宽度不够时让位给左右两侧的工具条 */
+.lb-findbar {
+  max-width: max(300px, calc(100% - 290px));
+  box-sizing: border-box;
+}
+.lb-findbar .lb-find-input {
+  flex: 1 1 auto;
+  min-width: 60px;
+  width: auto;
 }

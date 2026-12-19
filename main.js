@@ -17,6 +17,7 @@ const {
   getLanguage,
   Scope,
   Component,
+  Keymap,
 } = require("obsidian");
 
 const VIEW_TYPE = "light-board-view";
@@ -177,10 +178,8 @@ const EN_UI = {
   "样式模板": "Style templates",
   "保存当前样式为模板": "Save current style as template",
   "模板名称": "Template name",
-  "请输入模板名称": "Enter a template name",
   "保存": "Save",
   "删除模板": "Delete template",
-  "删除": "Delete",
   "已保存模板：": "Template saved: ",
   "已删除模板：": "Template deleted: ",
   "请先选中一个节点": "Select a node first",
@@ -190,7 +189,6 @@ const EN_UI = {
   "下一处 (Enter)": "Next match (Enter)",
   "关闭查找 (Esc)": "Close find (Esc)",
   "聚焦选中": "Focus selection",
-  "聚焦选中：放大到选中内容，其余变暗，Esc 退出": "Focus selection: zoom to the selection and dim the rest. Press Esc to exit",
   "先选中要聚焦的节点": "Select some nodes to focus on first",
   "空格 / 抓手 平移 · ⌘/Ctrl+滚轮 缩放 · 双击编辑 · 悬停/拖动蓝点连线": "Space / Pan tool to move · ⌘/Ctrl+wheel to zoom · double-click to edit · hover / drag blue dots to connect",
   "拖动分区边线调大小": "Drag a frame edge to resize",
@@ -472,7 +470,7 @@ const BORDER_PALETTE = [
 ];
 const BORDER_STYLE_OPTIONS = [
   { id: "solid", name: "实线" },
-  { id: "builtin:dashed", name: "虚线" },
+  { id: "dashed", name: "虚线" },
   { id: "none", name: "无边框" },
 ];
 const TEXT_COLOR_PALETTE = [
@@ -1418,7 +1416,7 @@ async function renderBoardEmbedAsync(ctx, file) {
   host.setAttribute("title", file.basename);
   host.addEventListener("click", (ev) => {
     ev.preventDefault();
-    appRef.workspace.openLinkText(file.path, sourcePath, false);
+    appRef.workspace.openLinkText(file.path, sourcePath, Keymap.isModEvent(ev));
   });
   const frame = host.createDiv({ cls: "lb-embed-canvas" });
   frame.style.width = "100%";
@@ -2173,6 +2171,8 @@ function mermaidCleanLabel(raw) {
     s = s.slice(1, -1);
   }
   s = s.replace(/\\"/g, '"');
+  // Mermaid 实体：toMermaid 导出时用来避开语法字符，导入时还原
+  s = s.replace(/#quot;/gi, '"').replace(/#124;/gi, "|").replace(/#amp;/gi, "&");
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<\/?[a-z][^>]*>/gi, "");
   return s.trim();
@@ -2486,7 +2486,8 @@ function toMermaid(doc) {
   const esc = (s) =>
     String(s == null ? "" : s)
       .replace(/\r?\n/g, "<br/>")
-      .replace(/"/g, "#quot;");
+      .replace(/"/g, "#quot;")
+      .replace(/\|/g, "#124;");
   const lineOf = (n) => {
     const id = idOf.get(n.id);
     const label = n.type === "note" && n.file ? n.file.split("/").pop().replace(/\.md$/i, "") : n.text;
@@ -2724,6 +2725,7 @@ class LightBoardView extends FileView {
 
   async onClose() {
     this.syncFindScope(false);
+    this.findScopeHook = false;
     this.commitTextEdit();
     this.commitLabelEdit();
     await this.flushSave();
@@ -4223,6 +4225,8 @@ class LightBoardView extends FileView {
 
   openFind(query) {
     if (!this.findEl) return;
+    this.commitTextEdit();
+    this.commitLabelEdit();
     this.findOpen = true;
     this.findEl.addClass("is-open");
     if (typeof query === "string") this.findInput.value = query;
@@ -4293,16 +4297,21 @@ class LightBoardView extends FileView {
     if (!hits.length) return;
     this.findIndex =
       this.findIndex < 0 ? (dir > 0 ? 0 : hits.length - 1) : (this.findIndex + dir + hits.length) % hits.length;
-    const h = hits[this.findIndex];
-    if (h.kind === "node") {
-      const n = this.findNode(h.id);
-      if (!n) return;
-      this.zoomToRect(n.x, n.y, n.x + n.w, n.y + n.h, { pad: 160, maxScale: 1 });
-    } else {
-      const e = this.findEdge(h.id);
+    // 查找期间命中的节点可能已被删除，最多绕一圈找还存在的
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[this.findIndex];
+      const n = h.kind === "node" ? this.findNode(h.id) : null;
+      const e = h.kind === "edge" ? this.findEdge(h.id) : null;
       const geo = e ? edgeGeometry(e, this.nodeMap()) : null;
-      if (!geo) return;
-      this.zoomToRect(geo.mid.x - 60, geo.mid.y - 40, geo.mid.x + 60, geo.mid.y + 40, { pad: 160, maxScale: 1 });
+      if (h.kind === "node" && n) {
+        this.zoomToRect(n.x, n.y, n.x + n.w, n.y + n.h, { pad: 160, maxScale: 1 });
+        break;
+      }
+      if (geo) {
+        this.zoomToRect(geo.mid.x - 60, geo.mid.y - 40, geo.mid.x + 60, geo.mid.y + 40, { pad: 160, maxScale: 1 });
+        break;
+      }
+      this.findIndex = (this.findIndex + dir + hits.length) % hits.length;
     }
     this.findCountEl.textContent = this.findCountText();
     this.applyDim();
@@ -4730,8 +4739,8 @@ class LightBoardView extends FileView {
       if (st.strokeStyle === "none") prev.addClass("lb-border-none");
       if (TEXT_COLOR_IDS.has(st.textColor)) prev.addClass("lb-textcolor-" + st.textColor);
       prev.createSpan({ cls: "lb-shape-box lb-shape-box-rect" });
-      const tEl = prev.createSpan({ cls: "lb-tpl-t", text: "A" });
-      if (TEXT_BG_IDS.has(st.textBg) && st.textBg !== "none") tEl.addClass("lb-textbg-" + st.textBg);
+      if (TEXT_BG_IDS.has(st.textBg)) prev.addClass("lb-textbg-" + st.textBg);
+      prev.createSpan({ cls: "lb-tpl-t", text: "A" });
       btn.createSpan({ cls: "lb-tpl-name", text: t.nameEn ? __t(t.name, t.nameEn) : t.name });
       if (!t.id.startsWith("builtin:")) {
         const del = btn.createEl("button", {
@@ -4791,6 +4800,10 @@ class LightBoardView extends FileView {
         const cr = this.contentEl.getBoundingClientRect();
         const overflows = r.top < cr.top + 6 || r.bottom > cr.bottom - 6;
         item.classList.toggle("is-pop-flip", overflows);
+        // 弹层宽于按钮，靠近画板左右边缘时改为贴边对齐，避免伸出画板
+        const r2 = pop.getBoundingClientRect();
+        item.classList.toggle("is-pop-left", r2.left < cr.left + 6);
+        item.classList.toggle("is-pop-right", !item.classList.contains("is-pop-left") && r2.right > cr.right - 6);
       });
     }
   }
@@ -4798,7 +4811,7 @@ class LightBoardView extends FileView {
   closeNodePopovers() {
     this.nodePopoverOpen = false;
     this.nodeToolbarEl
-      ?.querySelectorAll(".lb-nt-item.is-open, .lb-nt-item.is-pop-flip")
+      ?.querySelectorAll(".lb-nt-item.is-open, .lb-nt-item.is-pop-flip, .lb-nt-item.is-pop-left, .lb-nt-item.is-pop-right")
       .forEach((el) => el.classList.remove("is-open", "is-pop-flip"));
   }
 
@@ -8302,7 +8315,7 @@ class LightBoardPlugin extends Plugin {
         try {
           const path = resolvePath((options || {}).path);
           const { doc } = await load(path);
-          return { ok: true, path, mermaid: toMermaid(doc), nodeCount: doc.nodes.length, edgeCount: doc.edges.length };
+          return { ok: true, path, mermaid: toMermaid(doc), nodeCount: doc.nodes.length, edgeCount: doc.edges.filter((e) => e.kind !== "line").length };
         } catch (err) {
           return { ok: false, error: msg(err) };
         }
