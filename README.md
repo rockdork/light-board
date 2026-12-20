@@ -15,7 +15,7 @@ Keywords: Obsidian whiteboard, infinite canvas, shapes, sticky notes, note cards
 - **Direct resizing**: every selected shape, sticky note, text, note card and frame has corner handles as well as draggable edges on all four sides
 - **Editing**: inline text editing, alignment guides and snapping, marquee selection, copy / paste / duplicate, layer ordering, undo / redo, auto-save
 - **Style templates**: apply restrained one-click templates (Plain / Ink / Slate / Dashed / Highlight / Azure) or save the current style as your own
-- **Embed in notes**: `![[board.lbrd]]` shows a read-only thumbnail; click to open the board
+- **Embed in notes**: `![[board.lbrd]]` shows a read-only thumbnail; click to open the board. Size the viewport with `![[board.lbrd|480]]` / `![[board.lbrd|480x320]]`; zoom with the toolbar buttons or `Ctrl(⌘)+wheel`, drag to pan, use fit-to-window; auto-refreshes when the board changes while keeping zoom/pan
 - **Find & focus**: `Cmd/Ctrl+F` searches the board, highlighting matching nodes / connector labels and dimming the rest; Enter jumps to the next match. Select nodes and choose **Focus selection** to zoom to them and dim everything else; Esc exits
 - **Import / export**: Mermaid flowcharts, state diagrams and `subgraph` blocks become native board elements; import draw.io files; export the board as PNG
 - **Customizable canvas**: dot grid background (also toggleable from the board's More menu), zoom / pan / fit view, keyboard shortcuts

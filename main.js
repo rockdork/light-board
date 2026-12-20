@@ -18,6 +18,7 @@ const {
   Scope,
   Component,
   Keymap,
+  setIcon,
 } = require("obsidian");
 
 const VIEW_TYPE = "light-board-view";
@@ -1376,116 +1377,378 @@ function wrapCanvasText(ctx, text, maxWidth) {
 
 /* ---------------- picker modal ---------------- */
 
-/* 笔记里 ![[x.lbrd]] 渲染成只读缩略图（embedRegistry 回调）：节点复用画板本身的样式类，连线画成直线，只做示意；点击打开画板 */
+/* 笔记里 ![[x.lbrd]] 渲染成只读缩略图（embedRegistry 回调）：节点复用画板本身的样式类，连线画成直线，只做示意；
+   支持 ![[x.lbrd|宽]] / ![[x.lbrd|宽x高]] 指定视口尺寸，嵌入内可放大缩小、拖动平移、适应窗口，原画板改动后自动刷新，点击打开画板 */
 function renderBoardEmbed(ctx, file) {
   // 回调必须返回一个 Component，否则 Obsidian 会改用通用的文件卡片；渲染本身全程兜底
-  renderBoardEmbedAsync(ctx, file).catch(() => {});
-  return new BoardEmbedComponent();
+  const comp = new BoardEmbedComponent();
+  renderBoardEmbedAsync(ctx, file, comp).catch(() => {});
+  return comp;
 }
 
-// Obsidian 会把它 addChild 并调用 loadFile()，这里没有要加载的组件
+// Obsidian 会把它 addChild 并调用 loadFile()；卸载时清理监听与观察器
 class BoardEmbedComponent extends Component {
   loadFile() {}
+  setCleanup(fn) {
+    this._lbCleanup = fn;
+  }
+  onunload() {
+    if (typeof this._lbCleanup === "function") {
+      try { this._lbCleanup(); } catch (err) { /* 忽略清理异常 */ }
+    }
+    this._lbCleanup = null;
+  }
 }
 
-async function renderBoardEmbedAsync(ctx, file) {
+const LB_EMBED_MIN_K = 0.5;
+const LB_EMBED_MAX_K = 8;
+const LB_EMBED_SIZE_RE = /^\s*([0-9]+)\s*(?:x\s*([0-9]+)\s*)?$/;
+
+function parseLbSizeToken(token) {
+  if (!token) return null;
+  const m = LB_EMBED_SIZE_RE.exec(String(token).trim());
+  if (!m) return null;
+  const width = parseInt(m[1], 10);
+  if (!Number.isFinite(width) || width <= 0) return null;
+  const height = m[2] ? parseInt(m[2], 10) : 0;
+  return { width, height: Number.isFinite(height) && height > 0 ? height : 0 };
+}
+
+// 读取 Obsidian 写在嵌入容器上的尺寸：优先 width / height 属性，退化读 alt 里的 `|400` / `400x300`
+function parseLbEmbedSize(el) {
+  const w = parseInt(el.getAttribute("width") || "", 10);
+  const h = parseInt(el.getAttribute("height") || "", 10);
+  if (Number.isFinite(w) && w > 0) return { width: w, height: Number.isFinite(h) && h > 0 ? h : 0 };
+  const alt = el.getAttribute("alt") || "";
+  const bar = alt.lastIndexOf("|");
+  if (bar !== -1) {
+    const parsed = parseLbSizeToken(alt.slice(bar + 1));
+    if (parsed) return parsed;
+  }
+  return parseLbSizeToken(alt) || { width: 0, height: 0 };
+}
+
+function lbEmbedViewportSize(w, h, size) {
+  const ratio = w > 0 && h > 0 ? h / w : 0.6;
+  if (size.width > 0) {
+    const height = size.height > 0 ? size.height : Math.max(120, Math.min(900, Math.round(size.width * ratio)));
+    return { width: size.width, height };
+  }
+  if (size.height > 0) return { width: 0, height: size.height };
+  const oldScale = Math.min(0.8, 640 / Math.max(1, w), 360 / Math.max(1, h));
+  return { width: 0, height: Math.max(80, Math.round(h * oldScale)) };
+}
+
+function lbEmbedFitScale(contentW, contentH, viewW, viewH) {
+  if (contentW <= 0 || contentH <= 0 || viewW <= 0 || viewH <= 0) return 1;
+  return Math.min(viewW / contentW, viewH / contentH);
+}
+
+function lbEmbedTransform(state, fit, viewW, viewH) {
+  const scale = fit * state.k;
+  return { scale, tx: viewW / 2 - state.cx * scale, ty: viewH / 2 - state.cy * scale };
+}
+
+function lbEmbedZoomAt(state, fit, viewW, viewH, px, py, factor) {
+  const k = Math.min(LB_EMBED_MAX_K, Math.max(LB_EMBED_MIN_K, state.k * factor));
+  if (k === state.k) return state;
+  const { scale, tx, ty } = lbEmbedTransform(state, fit, viewW, viewH);
+  const ux = (px - tx) / scale;
+  const uy = (py - ty) / scale;
+  const newScale = fit * k;
+  return { k, cx: ux + (viewW / 2 - px) / newScale, cy: uy + (viewH / 2 - py) / newScale };
+}
+
+function lbEmbedPanBy(state, fit, dx, dy) {
+  const scale = fit * state.k;
+  if (scale <= 0) return state;
+  return { k: state.k, cx: state.cx - dx / scale, cy: state.cy - dy / scale };
+}
+
+async function renderBoardEmbedAsync(ctx, file, comp) {
   const appRef = (ctx && ctx.app) || app;
   const sourcePath = (ctx && ctx.sourcePath) || "";
-  const host = ctx.containerEl;
+  const host = ctx && ctx.containerEl;
   if (!file || !host) return;
-  let doc;
-  try {
-    doc = parseDoc(await appRef.vault.read(file));
-  } catch (err) {
-    return;
-  }
-  if (!doc.nodes.length) return;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const n of doc.nodes) {
-    minX = Math.min(minX, n.x);
-    minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x + n.w);
-    maxY = Math.max(maxY, n.y + n.h);
-  }
-  const pad = 24;
-  const w = Math.max(1, maxX - minX + pad * 2);
-  const h = Math.max(1, maxY - minY + pad * 2);
-  const scale = Math.min(0.8, 640 / w, 360 / h);
-  host.empty();
-  host.addClass("lb-embed");
-  host.setAttribute("title", file.basename);
-  host.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    appRef.workspace.openLinkText(file.path, sourcePath, Keymap.isModEvent(ev));
-  });
-  const frame = host.createDiv({ cls: "lb-embed-canvas" });
-  frame.style.width = "100%";
-  frame.style.height = Math.round(h * scale) + "px";
-  const world = frame.createDiv({ cls: "lb-embed-world" });
-  world.style.width = w + "px";
-  world.style.height = h + "px";
-  world.style.transform = `scale(${scale})`;
-  const edges = document.createElementNS(SVG_NS, "svg");
-  edges.setAttribute("class", "lb-embed-edges");
-  edges.setAttribute("width", String(w));
-  edges.setAttribute("height", String(h));
-  edges.innerHTML =
-    '<defs><marker id="lbEmbedArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>';
-  world.appendChild(edges);
-  const byId = new Map(doc.nodes.map((n) => [n.id, n]));
-  for (const e of doc.edges) {
-    if (e.kind === "line") continue;
-    const a = byId.get(e.from);
-    const b = byId.get(e.to);
-    if (!a || !b) continue;
-    const line = document.createElementNS(SVG_NS, "line");
-    line.setAttribute("x1", String(a.x + a.w / 2 - minX + pad));
-    line.setAttribute("y1", String(a.y + a.h / 2 - minY + pad));
-    line.setAttribute("x2", String(b.x + b.w / 2 - minX + pad));
-    line.setAttribute("y2", String(b.y + b.h / 2 - minY + pad));
-    line.setAttribute("class", "lb-embed-edge");
-    if (e.arrow !== "none") line.setAttribute("marker-end", "url(#lbEmbedArrow)");
-    if (e.arrow === "both") line.setAttribute("marker-start", "url(#lbEmbedArrow)");
-    if (e.strokeStyle === "dashed") line.setAttribute("stroke-dasharray", "6 4");
-    edges.appendChild(line);
-    if (e.label) {
-      const t = document.createElementNS(SVG_NS, "text");
-      t.setAttribute("x", String((a.x + a.w / 2 + b.x + b.w / 2) / 2 - minX + pad));
-      t.setAttribute("y", String((a.y + a.h / 2 + b.y + b.h / 2) / 2 - minY + pad - 4));
-      t.setAttribute("class", "lb-embed-edge-label");
-      t.textContent = e.label;
-      edges.appendChild(t);
-    }
-  }
-  for (const n of doc.nodes) {
-    const node = world.createDiv({ cls: "lb-node" });
-    node.addClass("lb-color-" + (n.color || "default"));
-    if (n.type === "frame") {
-      node.addClass("lb-type-frame");
-      const label = node.createDiv({ cls: "lb-frame-label" });
-      label.createSpan({ cls: "lb-frame-label-text", text: n.text || __t("分区") });
-      node.createDiv({ cls: "lb-frame-body" });
-    } else {
-      node.addClass("lb-type-shape", "lb-shape-" + (n.type === "note" ? "note" : n.shape));
-      if (FILL_IDS.has(n.fill)) node.addClass("lb-fill-" + n.fill);
-      if (BORDER_COLOR_IDS.has(n.stroke)) node.addClass("lb-stroke-" + n.stroke);
-      if (BORDER_STYLE_IDS.has(n.strokeStyle)) node.addClass("lb-border-" + n.strokeStyle);
-      if (TEXT_COLOR_IDS.has(n.textColor)) node.addClass("lb-textcolor-" + n.textColor);
-      if (TEXT_BG_IDS.has(n.textBg)) node.addClass("lb-textbg-" + n.textBg);
-      const boxKey = n.type === "note" ? "note" : ["rect", "pill", "note"].includes(n.shape) ? n.shape : "rect";
-      node.createDiv({ cls: "lb-shape-box lb-shape-box-" + boxKey });
-      const text = node.createDiv({ cls: "lb-node-text" });
-      text.createSpan({
-        cls: "lb-text-inner",
-        text: n.type === "note" && n.file ? n.file.split("/").pop().replace(/\.md$/i, "") : n.text || "",
-      });
-    }
-    node.style.left = n.x - minX + pad + "px";
-    node.style.top = n.y - minY + pad + "px";
-    node.style.width = n.w + "px";
-    node.style.height = n.h + "px";
-  }
+  const owner = comp || new BoardEmbedComponent();
 
+  let viewport = null;
+  let world = null;
+  let pctEl = null;
+  let resizeObs = null;
+  let contentW = 0;
+  let contentH = 0;
+  let hasContent = false;
+  let fit = 1;
+  let view = { k: 1, cx: 0, cy: 0 };
+  let renderToken = 0;
+  let refreshTimer = null;
+
+  let dragActive = false;
+  let dragMoved = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let dragStartView = { k: 1, cx: 0, cy: 0 };
+  let suppressClick = false;
+
+  const applyTransform = () => {
+    if (!viewport || !world || !hasContent) return;
+    const vw = viewport.clientWidth;
+    const vh = viewport.clientHeight;
+    if (vw <= 0 || vh <= 0) return;
+    const t = lbEmbedTransform(view, fit, vw, vh);
+    world.style.transform = `translate(${t.tx}px, ${t.ty}px) scale(${t.scale})`;
+    if (pctEl) pctEl.textContent = Math.round(view.k * 100) + "%";
+  };
+
+  const zoomBy = (factor) => {
+    if (!viewport || !hasContent) return;
+    const vw = viewport.clientWidth;
+    const vh = viewport.clientHeight;
+    if (vw <= 0 || vh <= 0) return;
+    view = lbEmbedZoomAt(view, fit, vw, vh, vw / 2, vh / 2, factor);
+    applyTransform();
+  };
+
+  const fitToWindow = () => {
+    if (!viewport || !hasContent) return;
+    fit = lbEmbedFitScale(contentW, contentH, viewport.clientWidth, viewport.clientHeight);
+    view = { k: 1, cx: contentW / 2, cy: contentH / 2 };
+    applyTransform();
+  };
+
+  const makeButton = (cls, icon, label, action) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "lb-embed-btn " + cls;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("title", label);
+    setIcon(btn, icon);
+    btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      action();
+    });
+    return btn;
+  };
+
+  const observeViewport = () => {
+    if (resizeObs) resizeObs.disconnect();
+    if (!viewport) return;
+    const target = viewport;
+    resizeObs = new ResizeObserver(() => {
+      if (!hasContent || !viewport) return;
+      const vw = target.clientWidth;
+      const vh = target.clientHeight;
+      if (vw <= 0 || vh <= 0) return;
+      fit = lbEmbedFitScale(contentW, contentH, vw, vh);
+      applyTransform();
+    });
+    resizeObs.observe(target);
+  };
+
+  const buildSkeleton = () => {
+    host.empty();
+    host.addClass("lb-embed");
+    host.setAttribute("title", file.basename);
+    viewport = host.createDiv({ cls: "lb-embed-viewport" });
+    world = viewport.createDiv({ cls: "lb-embed-world" });
+
+    const controls = viewport.createDiv({ cls: "lb-embed-controls" });
+    controls.appendChild(makeButton("lb-embed-btn-out", "minus", __t("缩小", "Zoom out"), () => zoomBy(1 / 1.25)));
+    pctEl = controls.createSpan({ cls: "lb-embed-pct", text: "100%" });
+    controls.appendChild(makeButton("lb-embed-btn-in", "plus", __t("放大", "Zoom in"), () => zoomBy(1.25)));
+    controls.appendChild(makeButton("lb-embed-btn-fit", "maximize", __t("适应窗口", "Zoom to fit"), fitToWindow));
+
+    viewport.addEventListener("click", (ev) => {
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (target && target.closest(".lb-embed-controls")) return;
+      if (suppressClick) {
+        suppressClick = false;
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      appRef.workspace.openLinkText(file.path, sourcePath, Keymap.isModEvent(ev));
+    });
+
+    const vp = viewport;
+    vp.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (target && target.closest(".lb-embed-controls")) return;
+      if (!hasContent) return;
+      dragActive = true;
+      dragMoved = false;
+      dragStartX = ev.clientX;
+      dragStartY = ev.clientY;
+      dragStartView = { k: view.k, cx: view.cx, cy: view.cy };
+      vp.addClass("is-dragging");
+      try {
+        vp.setPointerCapture(ev.pointerId);
+      } catch (err) { /* 合成事件没有可捕获的指针 */ }
+      ev.stopPropagation();
+    });
+    vp.addEventListener("pointermove", (ev) => {
+      if (!dragActive) return;
+      const dx = ev.clientX - dragStartX;
+      const dy = ev.clientY - dragStartY;
+      if (!dragMoved && Math.hypot(dx, dy) > 3) dragMoved = true;
+      if (!dragMoved) return;
+      view = lbEmbedPanBy(dragStartView, fit, dx, dy);
+      applyTransform();
+      ev.preventDefault();
+    });
+    const endDrag = (ev) => {
+      if (!dragActive) return;
+      dragActive = false;
+      vp.removeClass("is-dragging");
+      try {
+        vp.releasePointerCapture(ev.pointerId);
+      } catch (err) { /* 忽略 */ }
+      if (dragMoved) {
+        suppressClick = true;
+        window.setTimeout(() => { suppressClick = false; }, 0);
+      }
+    };
+    vp.addEventListener("pointerup", endDrag);
+    vp.addEventListener("pointercancel", endDrag);
+    vp.addEventListener("wheel", (ev) => {
+      if (!ev.ctrlKey && !ev.metaKey) return;
+      if (!hasContent) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rect = vp.getBoundingClientRect();
+      const factor = ev.deltaY < 0 ? 1.15 : 1 / 1.15;
+      view = lbEmbedZoomAt(view, fit, rect.width, rect.height, ev.clientX - rect.left, ev.clientY - rect.top, factor);
+      applyTransform();
+    }, { passive: false });
+    observeViewport();
+  };
+
+  const draw = async () => {
+    const token = ++renderToken;
+    let doc;
+    try {
+      doc = parseDoc(await appRef.vault.read(file));
+    } catch (err) {
+      return;
+    }
+    if (token !== renderToken) return;
+    if (!doc.nodes.length) return;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const n of doc.nodes) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    }
+    const pad = 24;
+    const w = Math.max(1, maxX - minX + pad * 2);
+    const h = Math.max(1, maxY - minY + pad * 2);
+    const prev = hasContent && contentW > 0 && contentH > 0
+      ? { k: view.k, nx: view.cx / contentW, ny: view.cy / contentH }
+      : null;
+    if (!viewport || !world) buildSkeleton();
+    world.empty();
+    const edges = document.createElementNS(SVG_NS, "svg");
+    edges.setAttribute("class", "lb-embed-edges");
+    edges.setAttribute("width", String(w));
+    edges.setAttribute("height", String(h));
+    edges.innerHTML =
+      '<defs><marker id="lbEmbedArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z"/></marker></defs>';
+    world.appendChild(edges);
+    const byId = new Map(doc.nodes.map((n) => [n.id, n]));
+    for (const e of doc.edges) {
+      if (e.kind === "line") continue;
+      const a = byId.get(e.from);
+      const b = byId.get(e.to);
+      if (!a || !b) continue;
+      const line = document.createElementNS(SVG_NS, "line");
+      line.setAttribute("x1", String(a.x + a.w / 2 - minX + pad));
+      line.setAttribute("y1", String(a.y + a.h / 2 - minY + pad));
+      line.setAttribute("x2", String(b.x + b.w / 2 - minX + pad));
+      line.setAttribute("y2", String(b.y + b.h / 2 - minY + pad));
+      line.setAttribute("class", "lb-embed-edge");
+      if (e.arrow !== "none") line.setAttribute("marker-end", "url(#lbEmbedArrow)");
+      if (e.arrow === "both") line.setAttribute("marker-start", "url(#lbEmbedArrow)");
+      if (e.strokeStyle === "dashed") line.setAttribute("stroke-dasharray", "6 4");
+      edges.appendChild(line);
+      if (e.label) {
+        const t = document.createElementNS(SVG_NS, "text");
+        t.setAttribute("x", String((a.x + a.w / 2 + b.x + b.w / 2) / 2 - minX + pad));
+        t.setAttribute("y", String((a.y + a.h / 2 + b.y + b.h / 2) / 2 - minY + pad - 4));
+        t.setAttribute("class", "lb-embed-edge-label");
+        t.textContent = e.label;
+        edges.appendChild(t);
+      }
+    }
+    for (const n of doc.nodes) {
+      const node = world.createDiv({ cls: "lb-node" });
+      node.addClass("lb-color-" + (n.color || "default"));
+      if (n.type === "frame") {
+        node.addClass("lb-type-frame");
+        const label = node.createDiv({ cls: "lb-frame-label" });
+        label.createSpan({ cls: "lb-frame-label-text", text: n.text || __t("分区") });
+        node.createDiv({ cls: "lb-frame-body" });
+      } else {
+        node.addClass("lb-type-shape", "lb-shape-" + (n.type === "note" ? "note" : n.shape));
+        if (FILL_IDS.has(n.fill)) node.addClass("lb-fill-" + n.fill);
+        if (BORDER_COLOR_IDS.has(n.stroke)) node.addClass("lb-stroke-" + n.stroke);
+        if (BORDER_STYLE_IDS.has(n.strokeStyle)) node.addClass("lb-border-" + n.strokeStyle);
+        if (TEXT_COLOR_IDS.has(n.textColor)) node.addClass("lb-textcolor-" + n.textColor);
+        if (TEXT_BG_IDS.has(n.textBg)) node.addClass("lb-textbg-" + n.textBg);
+        const boxKey = n.type === "note" ? "note" : ["rect", "pill", "note"].includes(n.shape) ? n.shape : "rect";
+        node.createDiv({ cls: "lb-shape-box lb-shape-box-" + boxKey });
+        const text = node.createDiv({ cls: "lb-node-text" });
+        text.createSpan({
+          cls: "lb-text-inner",
+          text: n.type === "note" && n.file ? n.file.split("/").pop().replace(/\.md$/i, "") : n.text || "",
+        });
+      }
+      node.style.left = n.x - minX + pad + "px";
+      node.style.top = n.y - minY + pad + "px";
+      node.style.width = n.w + "px";
+      node.style.height = n.h + "px";
+    }
+    contentW = w;
+    contentH = h;
+    // 尺寸属性由 Obsidian 在创建嵌入之后写入，渲染时再读
+    const size = parseLbEmbedSize(host);
+    const vs = lbEmbedViewportSize(w, h, size);
+    host.style.width = vs.width > 0 ? vs.width + "px" : "";
+    viewport.style.height = vs.height + "px";
+    const vw = viewport.clientWidth;
+    const vh = viewport.clientHeight;
+    fit = lbEmbedFitScale(w, h, vw, vh);
+    view = prev ? { k: prev.k, cx: prev.nx * w, cy: prev.ny * h } : { k: 1, cx: w / 2, cy: h / 2 };
+    hasContent = true;
+    applyTransform();
+  };
+
+  const scheduleDraw = () => {
+    if (refreshTimer) window.clearTimeout(refreshTimer);
+    refreshTimer = window.setTimeout(() => {
+      refreshTimer = null;
+      void draw();
+    }, 150);
+  };
+  if (typeof owner.registerEvent === "function") {
+    owner.registerEvent(appRef.vault.on("modify", (f) => {
+      if (f && f.path === file.path) scheduleDraw();
+    }));
+  }
+  owner.setCleanup(() => {
+    renderToken++;
+    if (refreshTimer) window.clearTimeout(refreshTimer);
+    if (resizeObs) resizeObs.disconnect();
+    resizeObs = null;
+  });
+
+  await draw();
 }
 
 class TemplateNameModal extends Modal {
@@ -8528,6 +8791,13 @@ class LightBoardSettingTab extends PluginSettingTab {
 module.exports = LightBoardPlugin;
 module.exports._test = {
   parseDoc,
+  parseLbEmbedSize,
+  parseLbSizeToken,
+  lbEmbedViewportSize,
+  lbEmbedFitScale,
+  lbEmbedTransform,
+  lbEmbedZoomAt,
+  lbEmbedPanBy,
   toMermaid,
   renderBoardEmbedAsync,
   serializeDoc,
