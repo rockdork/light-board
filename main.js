@@ -8702,15 +8702,27 @@ class LightBoardSettingTab extends PluginSettingTab {
       {
         name: __t("问题反馈", "Feedback"),
         desc: __t(
-          "遇到问题或有建议，请在 GitHub 提交 Issue。",
+          "遇到问题或有优化建议，请在 GitHub 提交 Issue。",
           "Found a bug or have a suggestion? Open an issue on GitHub."
         ),
-        action: () => this.openExternal(ISSUES_URL),
+        render: (setting) => {
+          setting.addButton((button) =>
+            button
+              .setButtonText(__t("提交反馈", "Submit feedback"))
+              .onClick(() => this.openExternal(ISSUES_URL))
+          );
+        },
       },
       {
         name: __t("关于", "About"),
         desc: `v${this.plugin.manifest.version} · rockdork`,
-        action: () => this.openExternal(REPO_URL),
+        render: (setting) => {
+          setting.addButton((button) =>
+            button
+              .setButtonText(__t("GitHub 仓库", "GitHub repository"))
+              .onClick(() => this.openExternal(REPO_URL))
+          );
+        },
       },
     ];
   }
@@ -8722,14 +8734,7 @@ class LightBoardSettingTab extends PluginSettingTab {
     for (const def of this.getSettingDefinitions()) {
       const setting = new Setting(containerEl).setName(def.name).setDesc(def.desc);
       if (!def.control) {
-        if (def.action) {
-          const isFeedback = def.name === __t("问题反馈", "Feedback");
-          setting.addButton((button) =>
-            button
-              .setButtonText(isFeedback ? __t("提交反馈", "Submit feedback") : __t("GitHub 仓库", "GitHub repository"))
-              .onClick(() => def.action())
-          );
-        }
+        if (def.render) def.render(setting);
         continue;
       }
       const control = def.control;
