@@ -8669,6 +8669,10 @@ class LightBoardSettingTab extends PluginSettingTab {
 
     return [
       {
+        type: "group",
+        cls: "lb-settings-group",
+        items: [
+      {
         name: __t("界面语言", "Interface language"),
         desc: __t("默认跟随 Obsidian。", "Follow Obsidian by default."),
         control: {
@@ -8699,6 +8703,13 @@ class LightBoardSettingTab extends PluginSettingTab {
         ),
         control: { type: "toggle", key: "gridBackground", defaultValue: true },
       },
+        ],
+      },
+      {
+        type: "group",
+        heading: __t("支持", "Support"),
+        cls: "lb-settings-group",
+        items: [
       {
         name: __t("问题反馈", "Feedback"),
         desc: __t(
@@ -8724,6 +8735,8 @@ class LightBoardSettingTab extends PluginSettingTab {
           );
         },
       },
+        ],
+      },
     ];
   }
 
@@ -8731,7 +8744,15 @@ class LightBoardSettingTab extends PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    for (const def of this.getSettingDefinitions()) {
+    const flat = [];
+    for (const groupDef of this.getSettingDefinitions()) {
+      if (groupDef.type === "group" || groupDef.type === "list") {
+        for (const item of groupDef.items || []) flat.push(item);
+      } else {
+        flat.push(groupDef);
+      }
+    }
+    for (const def of flat) {
       const setting = new Setting(containerEl).setName(def.name).setDesc(def.desc);
       if (!def.control) {
         if (def.render) def.render(setting);
