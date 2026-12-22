@@ -53,7 +53,7 @@ API 方法（都在 `app.plugins.plugins["light-board"].api` 下，统一返回 
 |---|---|
 | `id` | 节点标识，省略会生成；`from` / `to` 用它引用 |
 | `text` | 文字内容（也接受别名 `label`） |
-| `shape` | `rect` 圆角矩形（128×84）、`pill` 全圆角矩形（144×84）、`diamond` 菱形（108×104）、`note` 便签（180×124）、`text` 文本（240×40，默认无填充无边框，双击直接改文字）；常用形状：`cylinder` 圆柱、`parallelogram` 平行四边形、`trapezoid` 梯形、`triangle` 三角形、`hexagon` 六边形、`star` 星形、`cloud` 云朵、`arrow` 右箭头、`plus` 十字 |
+| `shape` | `rect` 圆角矩形（128×84）、`pill` 全圆角矩形（144×84）、`diamond` 菱形（108×104）、`note` 便签（180×124）、`text` 文本（240×40，默认无填充无边框，双击直接改文字）；常用形状：`cylinder` 圆柱、`parallelogram` 平行四边形、`trapezoid` 梯形、`triangle` 三角形、`hexagon` 六边形、`star` 星形、`cloud` 云朵、`arrow` 右箭头、`plus` 十字；泳道：`swimlane` 1 条泳道（300×200）、`swimlane2` 2 条泳道（320×200）、`swimlane3` 3 条泳道（360×200），每条泳道有独立标题带，可选中单条泳道后用工具栏 `− / +` 增删（1–8 条），双击泳道或右键可重命名 / 插入 / 删除；时序图：`seqstart` 开始（实心圆点，默认 44×44）、`seqend` 结束（外圈 + 实心圆点，默认 44×44）、`seqactor` 参与者、`seqlifeline` 生命线、`seqactivation` 激活条、`seqmessage` 消息、`seqnote` 注释 |
 | `type` | 写 `"note"` 表示笔记卡片（默认 280×220），需配 `file: "笔记路径.md"`；写 `"frame"` 表示分区（默认 640×360），`text` 为左上角标题，需给 `x` / `y` / `w` / `h` |
 | `x` / `y` | 画布坐标；省略触发自动排版 |
 | `w` / `h` | 尺寸，文字长时手动给大一点 |
@@ -63,6 +63,8 @@ API 方法（都在 `app.plugins.plugins["light-board"].api` 下，统一返回 
 | `strokeStyle` | 边框样式：`solid` 实线（默认）`dashed` 虚线 `none` 无边框 |
 | `textColor` | 文字颜色（仅形状）：`default` `muted` `blue` `green` `orange` `red` `purple` |
 | `textBg` | 文字底色（仅形状）：`none`（默认）`yellow` `green` `blue` `pink` `purple` `gray` |
+| `lanes` | 仅泳道形状：泳道条数，整数 1–8；省略时 `swimlane` = 1、`swimlane2` = 2、`swimlane3` = 3。修改后自动重绘纵向分隔线与标题带 |
+| `laneTitles` | 仅泳道形状：各泳道标题的字符串数组，长度与 `lanes` 对齐；省略时旧 `text` 作为第一条泳道标题，其余显示占位「泳道 N」。在画板里改泳道标题后，`text` 会自动同步为非空标题按换行拼接（空泳道不写入 `text`） |
 
 ## 连线字段（edges）
 

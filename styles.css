@@ -347,8 +347,53 @@
 .lb-node.is-selected .lb-shape-box-note {
   box-shadow: 0 0 0 1.6px var(--lb-accent), 0 2px 8px rgba(0, 0, 0, 0.1);
 }
-.lb-node.is-selected .lb-shape-svg {
-  filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--lb-accent) 65%, transparent));
+/* 选中态：独立描边叠层，不再给 SVG 本体加 filter（filter 会把形状栅格化，缩放后发糊） */
+.lb-shape-sel-svg {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.lb-node.is-selected:not(.is-editing) .lb-shape-sel-svg {
+  display: block;
+}
+.lb-shape-sel-svg .lb-shape-geo {
+  fill: none;
+  stroke: var(--lb-accent);
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  opacity: 0.9;
+}
+.lb-shape-svg .lb-shape-geo[data-solid="1"] {
+  fill: var(--lb-stroke);
+}
+.lb-shape-preview > *[data-solid="1"] {
+  fill: currentColor;
+  stroke: currentColor;
+}
+.lb-tool-ghost-svg .lb-shape-geo[data-solid="1"] {
+  fill: color-mix(in srgb, var(--lb-accent) 22%, transparent);
+}
+/* 泳道顶部标题带底色 */
+.lb-shape-svg .lb-shape-geo[data-swim-head="1"] {
+  fill: color-mix(in srgb, var(--lb-stroke) 8%, var(--lb-fill));
+  stroke: none;
+}
+.lb-shape-sel-svg .lb-shape-geo[data-swim-head="1"] {
+  display: none;
+}
+.lb-shape-preview > *[data-swim-head="1"] {
+  fill: currentColor;
+  fill-opacity: 0.12;
+  stroke: none;
+}
+.lb-tool-ghost-svg .lb-shape-geo[data-swim-head="1"] {
+  fill: color-mix(in srgb, var(--lb-accent) 15%, transparent);
+  stroke: none;
 }
 
 /* note card */
@@ -748,6 +793,10 @@
   overflow: visible;
   pointer-events: none;
 }
+/* 端点手柄盖过节点锚点（锚点 z-index:6），避免悬停时被锚点抢走拖动 */
+.lb-edge-ends {
+  z-index: 7;
+}
 .lb-edge {
   pointer-events: none;
 }
@@ -809,6 +858,29 @@
 }
 .lb-edge-handle:active {
   cursor: grabbing;
+}
+/* 连线端点：选中后显示，拖动可改连接到其他节点/锚点 */
+.lb-edge-ends-group {
+  pointer-events: none;
+}
+.lb-edge-end {
+  fill: var(--background-primary);
+  stroke: var(--lb-accent);
+  stroke-width: 1.8;
+  opacity: 0;
+  pointer-events: none;
+  cursor: crosshair;
+  transition: opacity 0.12s ease, fill 0.12s ease;
+}
+.lb-edge-ends-group.is-selected .lb-edge-end {
+  opacity: 1;
+  pointer-events: all;
+}
+.lb-edge-end:hover {
+  fill: color-mix(in srgb, var(--lb-accent) 24%, var(--background-primary));
+}
+.lb-edge-ends-group.is-dim {
+  opacity: 0.18;
 }
 
 .lb-edge-preview {
@@ -955,8 +1027,9 @@
   bottom: 0;
   width: 12px;
 }
-.lb-connect-group:hover .lb-connect-menu,
-.lb-connect-group.is-open .lb-connect-menu {
+.lb-connect-group:not(.lb-shape-group):hover .lb-connect-menu,
+.lb-connect-group.is-open .lb-connect-menu,
+.lb-shape-group.is-hover .lb-connect-menu {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -1777,9 +1850,6 @@
 .lb-edge.is-selected.is-hover .lb-arrow {
   fill: var(--lb-edge);
 }
-.lb-edge.is-selected {
-  filter: drop-shadow(0 0 1.6px color-mix(in srgb, var(--lb-accent) 75%, transparent));
-}
 
 /* ---------- contextual edge toolbar ---------- */
 
@@ -2093,6 +2163,47 @@
 }
 .lb-node-toolbar .lb-nt-textgroup {
   gap: 4px;
+}
+.lb-node-toolbar .lb-nt-lanegroup {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.lb-node-toolbar .lb-lane-btn {
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1;
+  padding-bottom: 2px;
+}
+.lb-node-toolbar .lb-nt-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+  color: var(--text-muted);
+}
+.lb-lane-count {
+  min-width: 22px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+@media (max-width: 520px) {
+  .lb-node-toolbar {
+    max-width: calc(100% - 16px);
+    height: auto;
+    min-height: 46px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 3px;
+    padding: 5px 6px;
+  }
+  .lb-node-toolbar .lb-nt-sep {
+    height: 18px;
+    margin: 0 2px;
+  }
 }
 .lb-node-toolbar .lb-nt-sep {
   height: 22px;
@@ -2798,20 +2909,103 @@
 .lb-shape-preview > *[data-dash="1"] {
   stroke-dasharray: 3 2.4;
 }
-/* 泳道：标签放在顶部标题带 */
-.lb-shape-swimlane .lb-node-text,
-.lb-shape-swimlane2 .lb-node-text,
-.lb-shape-swimlane3 .lb-node-text {
-  align-items: flex-start;
-  justify-content: flex-start;
-  text-align: left;
-  padding: 10px 12px;
+/* 泳道：每条泳道独立标题带、可单条选中高亮与改名 */
+.lb-lane-heads {
+  position: absolute;
+  left: 3%;
+  right: 3%;
+  top: 3%;
+  height: 20%;
+  box-sizing: border-box;
+  display: flex;
+  z-index: 2;
+  pointer-events: none;
 }
-.lb-shape-swimlane textarea.lb-text-editor,
-.lb-shape-swimlane2 textarea.lb-text-editor,
-.lb-shape-swimlane3 textarea.lb-text-editor {
-  text-align: left;
-  padding: 10px 12px;
+.lb-lane-head {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  border-radius: 4px;
+  pointer-events: auto;
+  cursor: default;
+  transition: background 0.12s ease;
+}
+.lb-lane-head:hover {
+  background: color-mix(in srgb, var(--text-normal) 6%, transparent);
+}
+.lb-lane-head.is-active {
+  background: color-mix(in srgb, var(--lb-accent) 12%, transparent);
+  box-shadow: inset 0 -2px 0 var(--lb-accent);
+}
+.lb-lane-title {
+  display: block;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 1px 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  background: var(--lb-text-bg, transparent);
+  color: var(--lb-text-color, var(--text-normal));
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  pointer-events: none;
+}
+.lb-lane-title.is-placeholder {
+  font-weight: 500;
+  color: var(--text-faint);
+}
+.lb-lane-focus {
+  position: absolute;
+  top: 3%;
+  bottom: 3%;
+  box-sizing: border-box;
+  display: none;
+  z-index: 1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--lb-accent) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lb-accent) 35%, transparent);
+  pointer-events: none;
+}
+.lb-node.has-active-lane .lb-lane-focus {
+  display: block;
+}
+.light-board-root .lb-lane-input {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: 0 0 0 1.5px var(--lb-accent);
+  outline: none;
+  cursor: text;
+}
+.lb-node.is-lane-editing .lb-anchor,
+.lb-node.is-lane-editing .lb-resize,
+.lb-node.is-lane-editing .lb-resize-edge {
+  display: none;
+}
+.lb-node.is-lane-editing .lb-lane-head:not(.is-active) .lb-lane-title {
+  opacity: 0.45;
 }
 /* 生命线：标签放在顶部框内 */
 .lb-shape-seqlifeline .lb-node-text {
@@ -2905,6 +3099,7 @@
 /* 只有形状按钮处于 hover（或浮窗已点开）时才接住这段悬停桥，
    避免鼠标从旁经过也把浮窗弹出来 */
 .lb-shape-group:hover::after,
+.lb-shape-group.is-hover::after,
 .lb-shape-group.is-open::after {
   pointer-events: auto;
 }
@@ -2983,27 +3178,41 @@
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
 }
-.lb-tpl {
+.light-board-root .lb-tpl {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
+  flex: none;
   gap: 4px;
-  padding: 6px 2px 5px;
-  border-radius: 7px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 7px 2px 6px;
+  border-radius: 8px;
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   box-shadow: none;
+  color: var(--text-normal);
+  font: inherit;
+  line-height: 1;
+  white-space: normal;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
-.lb-tpl:hover {
+.light-board-root .lb-tpl:hover {
   background: var(--background-modifier-hover);
+  border-color: var(--background-modifier-border);
 }
 .lb-tpl-prev {
   position: relative;
   display: block;
+  flex: 0 0 auto;
   width: 52px;
   height: 30px;
+  min-height: 30px;
   box-shadow: none;
   cursor: pointer;
 }
@@ -3013,26 +3222,33 @@
 }
 .lb-tpl-t {
   position: absolute;
-  inset: 0;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: center;
+  min-width: 14px;
+  height: 18px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 3px;
   font-size: 12px;
   line-height: 1;
   color: var(--lb-text-color, var(--text-normal));
+  white-space: nowrap;
 }
 .lb-tpl-prev[class*="lb-textbg-"]:not(.lb-textbg-none) .lb-tpl-t {
-  padding: 0 3px;
-  border-radius: 3px;
   background: var(--lb-text-bg, transparent);
 }
 .lb-tpl-name {
+  flex: 0 0 auto;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1;
+  line-height: 1.2;
   white-space: nowrap;
 }
-.lb-tpl-del {
+.light-board-root .lb-tpl-del {
   position: absolute;
   top: 2px;
   right: 2px;
@@ -3048,7 +3264,8 @@
   color: var(--text-muted);
   cursor: pointer;
 }
-.lb-tpl:hover .lb-tpl-del {
+.light-board-root .lb-tpl:hover .lb-tpl-del,
+.light-board-root .lb-tpl-del:focus-visible {
   display: flex;
 }
 .lb-tpl-sep {

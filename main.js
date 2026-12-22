@@ -298,6 +298,8 @@ const EXTRA_SHAPES = [
   "swimlane",
   "swimlane2",
   "swimlane3",
+  "seqstart",
+  "seqend",
   "seqactor",
   "seqlifeline",
   "seqactivation",
@@ -332,7 +334,7 @@ const SHAPE_CATEGORIES = [
   {
     id: "sequence",
     name: "时序图",
-    shapes: ["seqactor", "seqlifeline", "seqactivation", "seqmessage", "seqnote"],
+    shapes: ["seqstart", "seqend", "seqactor", "seqlifeline", "seqactivation", "seqmessage", "seqnote"],
   },
 ];
 const PICKER_SHAPES = SHAPE_CATEGORIES.flatMap((cat) => cat.shapes).filter((sh) => sh !== "note" && sh !== "text");
@@ -354,12 +356,65 @@ const SHAPE_LABELS = {
   swimlane: "单列泳道",
   swimlane2: "双列泳道",
   swimlane3: "三列泳道",
+  seqstart: "开始",
+  seqend: "结束",
   seqactor: "参与者",
   seqlifeline: "生命线",
   seqactivation: "激活条",
   seqmessage: "消息",
   seqnote: "注释",
 };
+const SWIMLANE_SHAPES = new Set(["swimlane", "swimlane2", "swimlane3"]);
+const MAX_LANES = 8;
+function isSwimlaneShape(shape) {
+  return SWIMLANE_SHAPES.has(shape);
+}
+function defaultLaneCount(shape) {
+  return shape === "swimlane3" ? 3 : shape === "swimlane2" ? 2 : 1;
+}
+function clampLaneCount(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(MAX_LANES, Math.round(n)));
+}
+function laneCountOf(node) {
+  if (!node || !isSwimlaneShape(node.shape)) return 0;
+  return Number.isFinite(Number(node.lanes)) ? clampLaneCount(node.lanes) : defaultLaneCount(node.shape);
+}
+function laneTitlesOf(node) {
+  const count = laneCountOf(node);
+  if (!count) return [];
+  const stored = Array.isArray(node.laneTitles) ? node.laneTitles : null;
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    let title = stored ? (typeof stored[i] === "string" ? stored[i] : "") : i === 0 ? node.text || "" : "";
+    out.push(title);
+  }
+  return out;
+}
+function syncSwimlaneText(node) {
+  if (!node || !isSwimlaneShape(node.shape)) return;
+  node.text = laneTitlesOf(node)
+    .map((s) => (s || "").replace(/^\s+|\s+$/g, ""))
+    .filter(Boolean)
+    .join("\n");
+}
+function fmtLaneNum(v) {
+  return String(Math.round(v * 1000) / 1000);
+}
+function swimlaneParts(lanes) {
+  const count = clampLaneCount(lanes);
+  const parts = [
+    { d: "M3 3 H97 V23 H3 Z", head: true },
+    { d: "M3 3 H97 V97 H3 Z" },
+    { d: "M3 23 H97", fill: false },
+  ];
+  for (let i = 1; i < count; i += 1) {
+    const x = 3 + (94 * i) / count;
+    parts.push({ d: `M${fmtLaneNum(x)} 3 V97`, fill: false });
+  }
+  return parts;
+}
 const SHAPE_PATHS = {
   diamond: [{ d: "M50 0 L100 50 L50 100 L0 50 Z" }],
   cylinder: [
@@ -378,23 +433,13 @@ const SHAPE_PATHS = {
   ],
   arrow: [{ d: "M6 34 H58 V14 L96 50 L58 86 V66 H6 Z" }],
   plus: [{ d: "M36 6 H64 V36 H94 V64 H64 V94 H36 V64 H6 V36 H36 Z" }],
-  // 泳道：顶部标题带 + 纵向分隔线
-  swimlane: [
-    { d: "M3 3 H97 V97 H3 Z" },
-    { d: "M3 23 H97", fill: false },
+  // 泳道使用动态路径，由 swimlaneParts(lanes) 按泳道数生成
+  // 时序图：开始 / 结束 / 参与者 / 生命线 / 激活条 / 消息 / 注释
+  seqstart: [{ d: "M50 20 a30 30 0 1 0 0 60 a30 30 0 1 0 0 -60 Z", solid: true }],
+  seqend: [
+    { d: "M50 16 a34 34 0 1 0 0 68 a34 34 0 1 0 0 -68 Z" },
+    { d: "M50 30 a20 20 0 1 0 0 40 a20 20 0 1 0 0 -40 Z", solid: true },
   ],
-  swimlane2: [
-    { d: "M3 3 H97 V97 H3 Z" },
-    { d: "M3 23 H97", fill: false },
-    { d: "M50 23 V97", fill: false },
-  ],
-  swimlane3: [
-    { d: "M3 3 H97 V97 H3 Z" },
-    { d: "M3 23 H97", fill: false },
-    { d: "M36 23 V97", fill: false },
-    { d: "M64 23 V97", fill: false },
-  ],
-  // 时序图：参与者 / 生命线 / 激活条 / 消息 / 注释
   seqactor: [
     { d: "M50 3 a8 8 0 1 0 0 16 a8 8 0 1 0 0 -16 Z", fill: false },
     { d: "M50 19 V40", fill: false },
@@ -416,13 +461,20 @@ const SHAPE_PATHS = {
     { d: "M66 10 V36 H92", fill: false },
   ],
 };
-function shapeSvgMarkup(shape) {
-  const parts = SHAPE_PATHS[shape];
+function hasShapeGeometry(shape) {
+  return isSwimlaneShape(shape) || !!SHAPE_PATHS[shape];
+}
+function shapePartsForNode(node) {
+  if (node && isSwimlaneShape(node.shape)) return swimlaneParts(laneCountOf(node));
+  return node ? SHAPE_PATHS[node.shape] : null;
+}
+function shapeSvgMarkup(shape, opts) {
+  const parts = (opts && opts.parts) || (isSwimlaneShape(shape) ? swimlaneParts(defaultLaneCount(shape)) : SHAPE_PATHS[shape]);
   if (!parts) return "";
   return parts
     .map(
       (part) =>
-        `<path class="lb-shape-geo"${part.fill === false ? ' data-fill="none"' : ""}${part.dash ? ' data-dash="1"' : ""} d="${part.d}"/>`
+        `<path class="lb-shape-geo"${part.head ? ' data-swim-head="1"' : ""}${part.fill === false ? ' data-fill="none"' : ""}${part.dash ? ' data-dash="1"' : ""}${part.solid ? ' data-solid="1"' : ""} d="${part.d}"/>`
     )
     .join("");
 }
@@ -540,6 +592,8 @@ const DEFAULT_SIZES = {
   swimlane: { w: 300, h: 200 },
   swimlane2: { w: 320, h: 200 },
   swimlane3: { w: 360, h: 200 },
+  seqstart: { w: 44, h: 44 },
+  seqend: { w: 44, h: 44 },
   seqactor: { w: 110, h: 150 },
   seqlifeline: { w: 130, h: 210 },
   seqactivation: { w: 64, h: 150 },
@@ -683,6 +737,19 @@ function parseDoc(text) {
     if (BORDER_STYLE_IDS.has(n.strokeStyle)) node.strokeStyle = n.strokeStyle;
     if (type === "shape") {
       node.shape = n.shape === "ellipse" ? "rect" : SHAPES.has(n.shape) ? n.shape : "rect";
+      if (isSwimlaneShape(node.shape)) {
+        const defaultCount = defaultLaneCount(node.shape);
+        const titles = Array.isArray(n.laneTitles) ? n.laneTitles : null;
+        const inferred = titles && titles.length > defaultCount ? titles.length : defaultCount;
+        node.lanes = clampLaneCount(Number.isFinite(Number(n.lanes)) && n.lanes != null ? n.lanes : inferred);
+        if (titles) {
+          node.laneTitles = [];
+          for (let i = 0; i < node.lanes; i += 1) {
+            node.laneTitles.push(typeof titles[i] === "string" ? titles[i] : "");
+          }
+          syncSwimlaneText(node);
+        }
+      }
       if (TEXT_COLOR_IDS.has(n.textColor)) node.textColor = n.textColor;
       if (TEXT_BG_IDS.has(n.textBg)) node.textBg = n.textBg;
       if (node.shape === "text") {
@@ -2034,6 +2101,14 @@ const SHAPE_ALIAS = {
   swimlane3: "swimlane3",
   "三列泳道": "swimlane3",
   "三泳道": "swimlane3",
+  seqstart: "seqstart",
+  "开始": "seqstart",
+  "开始节点": "seqstart",
+  startnode: "seqstart",
+  seqend: "seqend",
+  "结束": "seqend",
+  "结束节点": "seqend",
+  endnode: "seqend",
   seqactor: "seqactor",
   "参与者": "seqactor",
   "actor": "seqactor",
@@ -2267,6 +2342,19 @@ function buildDrawDoc(baseDoc, spec, makeId) {
       ]) {
         const v = pick(raw[field], set, __t(`节点 ${id}`, `node ${id}`), field);
         if (v !== undefined) node[field] = v;
+      }
+      if (isSwimlaneShape(node.shape)) {
+        const laneTitles = Array.isArray(raw.laneTitles) ? raw.laneTitles : null;
+        const defCount = defaultLaneCount(node.shape);
+        const inferred = laneTitles && laneTitles.length > defCount ? laneTitles.length : defCount;
+        const count = raw.lanes != null && Number.isFinite(Number(raw.lanes)) ? Number(raw.lanes) : inferred;
+        node.lanes = clampLaneCount(count);
+        if (laneTitles) {
+          node.laneTitles = Array.from({ length: node.lanes }, (_, i) =>
+            typeof laneTitles[i] === "string" ? laneTitles[i] : ""
+          );
+          syncSwimlaneText(node);
+        }
       }
     }
     if (node.type === "shape" && node.shape === "text") {
@@ -2900,6 +2988,8 @@ class LightBoardView extends FileView {
     this.interaction = null;
     this.editing = null;
     this.editingLabel = null;
+    this.editingLane = null;
+    this.activeLane = null;
     this.connectSource = null;
     this.snapEl = null;
     this.connectGroup = null;
@@ -2942,6 +3032,8 @@ class LightBoardView extends FileView {
     this.marqueeEl = null;
     this.marqueeAutoHandle = null;
     this.guidesSvg = null;
+    this.edgeHandlesSvg = null;
+    this.shapeMenuHideTimer = null;
     this.alignGuides = [];
 
     this.undoStack = [];
@@ -2991,6 +3083,7 @@ class LightBoardView extends FileView {
     this.findScopeHook = false;
     this.commitTextEdit();
     this.commitLabelEdit();
+    this.commitLaneEdit();
     await this.flushSave();
     this.clearSaveTimer();
     this.stopMarqueeAutoScroll();
@@ -3004,6 +3097,7 @@ class LightBoardView extends FileView {
   async onUnloadFile() {
     this.commitTextEdit();
     this.commitLabelEdit();
+    this.commitLaneEdit();
     await this.flushSave();
     this.clearSaveTimer();
     this.loadSeq += 1;
@@ -3012,6 +3106,8 @@ class LightBoardView extends FileView {
     this.cancelInteraction();
     this.editing = null;
     this.editingLabel = null;
+    this.editingLane = null;
+    this.activeLane = null;
     this.nodeEls.clear();
     this.edgeEls.clear();
   }
@@ -3027,6 +3123,8 @@ class LightBoardView extends FileView {
     this.cancelInteraction();
     this.editing = null;
     this.editingLabel = null;
+    this.editingLane = null;
+    this.activeLane = null;
     this.doc = emptyDoc();
     this.tool = "select";
     this.selectedNodes = new Set();
@@ -3109,6 +3207,23 @@ class LightBoardView extends FileView {
       (e) => this.onKeyUp(e),
       true
     );
+    // Obsidian 桌面端会先拦下 Cmd/Ctrl+D，画布内需在 window 捕获阶段抢先处理「创建副本」
+    this.registerDomEvent(
+      window,
+      "keydown",
+      (e) => {
+        const mod = e.metaKey || e.ctrlKey;
+        if (!mod || e.shiftKey || e.altKey || e.key.toLowerCase() !== "d") return;
+        const active = document.activeElement;
+        if (!active || !this.contentEl.contains(active)) return;
+        if (this.editing || this.editingLabel || this.editingLane) return;
+        if (active.closest && active.closest("input, textarea, select, [contenteditable='true']")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        this.duplicateSelection();
+      },
+      true
+    );
     this.registerDomEvent(window, "blur", () => {
       this.spaceDown = false;
       this.areaEl?.removeClass("is-space-pan");
@@ -3177,6 +3292,21 @@ class LightBoardView extends FileView {
     };
 
     this.shapePickGroup = this.toolsEl.createDiv({ cls: "lb-connect-group lb-shape-group" });
+    // 悬停展开给 220ms 离场缓冲：鼠标穿过间隙或短暂抖出时不至于瞬间闪退
+    this.shapePickGroup.addEventListener("pointerenter", () => {
+      if (this.shapeMenuHideTimer) {
+        window.clearTimeout(this.shapeMenuHideTimer);
+        this.shapeMenuHideTimer = null;
+      }
+      this.shapePickGroup.classList.add("is-hover");
+    });
+    this.shapePickGroup.addEventListener("pointerleave", () => {
+      if (this.shapeMenuHideTimer) window.clearTimeout(this.shapeMenuHideTimer);
+      this.shapeMenuHideTimer = window.setTimeout(() => {
+        this.shapeMenuHideTimer = null;
+        this.shapePickGroup?.classList.remove("is-hover");
+      }, 220);
+    });
     this.shapePickTrigger = iconButton(this.shapePickGroup, "shapes", __t("形状"), "lb-connect-trigger");
     this.shapePickTrigger.removeAttribute("title");
     this.shapePickTrigger.replaceChildren(this.makeShapePreview(this.shapePickCurrent));
@@ -3216,7 +3346,7 @@ class LightBoardView extends FileView {
           if (performance.now() - this.toolDragEndAt < 350) return;
           ev.preventDefault();
           ev.stopPropagation();
-          this.shapePickGroup.classList.remove("is-open");
+          this.shapePickGroup.classList.remove("is-open", "is-hover");
           this.setTool(sh);
         });
         this.shapePickBtns[sh] = item;
@@ -3451,6 +3581,10 @@ class LightBoardView extends FileView {
     this.svgEl.classList.add("lb-edges");
     this.worldEl.appendChild(this.svgEl);
     this.nodesLayerEl = this.worldEl.createDiv({ cls: "lb-nodes" });
+    // 连线端点手柄独立成层，盖在节点之上，避免被节点本体遮住一半
+    this.edgeHandlesSvg = document.createElementNS(SVG_NS, "svg");
+    this.edgeHandlesSvg.classList.add("lb-edges", "lb-edge-ends");
+    this.worldEl.appendChild(this.edgeHandlesSvg);
     this.guidesSvg = document.createElementNS(SVG_NS, "svg");
     this.guidesSvg.classList.add("lb-guides");
     this.worldEl.appendChild(this.guidesSvg);
@@ -3543,7 +3677,7 @@ class LightBoardView extends FileView {
     if (shape === "note") ghost.dataset.color = this.noteColor || "default";
     ghost.style.width = Math.round(def.w * this.scale) + "px";
     ghost.style.height = Math.round(def.h * this.scale) + "px";
-    if (SHAPE_PATHS[shape]) {
+    if (hasShapeGeometry(shape)) {
       const svg = document.createElementNS(SVG_NS, "svg");
       svg.setAttribute("viewBox", "0 0 100 100");
       svg.setAttribute("preserveAspectRatio", "none");
@@ -3587,6 +3721,7 @@ class LightBoardView extends FileView {
       node.fill = "none";
       node.strokeStyle = "none";
     }
+    if (isSwimlaneShape(shape)) node.lanes = defaultLaneCount(shape);
     if (isConnectTool(this.tool) || this.connectSource) this.cancelConnect();
     this.mutate((doc) => doc.nodes.push(node));
     this.setTool("select");
@@ -3644,7 +3779,7 @@ class LightBoardView extends FileView {
     svg.setAttribute("viewBox", "0 0 100 100");
     svg.setAttribute("aria-hidden", "true");
     svg.classList.add("lb-shape-preview");
-    if (SHAPE_PATHS[shape]) {
+    if (hasShapeGeometry(shape)) {
       this.setSvgMarkup(svg, shapeSvgMarkup(shape));
     } else {
       const rect = document.createElementNS(SVG_NS, "rect");
@@ -3713,22 +3848,76 @@ class LightBoardView extends FileView {
 
   refreshSelectionClasses() {
     this.nodeEls.forEach((el, id) => el.classList.toggle("is-selected", this.selectedNodes.has(id)));
-    this.edgeEls.forEach((els, id) => els.g.classList.toggle("is-selected", this.selectedEdgeId === id));
+    this.edgeEls.forEach((els, id) => {
+      const sel = this.selectedEdgeId === id;
+      els.g.classList.toggle("is-selected", sel);
+      els.ends?.g.classList.toggle("is-selected", sel);
+    });
+    this.refreshLaneSelection();
     this.updateToolbar();
     this.updateNodeToolbar();
     this.updateEdgeToolbar();
   }
+  setActiveLane(nodeId, index) {
+    if (nodeId == null || index == null) {
+      this.activeLane = null;
+    } else {
+      const node = this.findNode(nodeId);
+      if (!node || !isSwimlaneShape(node.shape)) {
+        this.activeLane = null;
+      } else {
+        this.activeLane = { nodeId, index: Math.max(0, Math.min(laneCountOf(node) - 1, Math.round(index))) };
+      }
+    }
+    this.refreshLaneSelection();
+  }
+  refreshLaneSelection() {
+    let active = this.activeLane;
+    if (active) {
+      const node = this.findNode(active.nodeId);
+      if (!node || node.type !== "shape" || !isSwimlaneShape(node.shape)) {
+        active = null;
+        this.activeLane = null;
+      } else {
+        const idx = Math.max(0, Math.min(laneCountOf(node) - 1, active.index));
+        if (idx !== active.index) {
+          active = { nodeId: active.nodeId, index: idx };
+          this.activeLane = active;
+        }
+      }
+    }
+    this.nodeEls.forEach((el, id) => {
+      const on = !!active && active.nodeId === id;
+      el.classList.toggle("has-active-lane", on);
+      el.querySelectorAll(".lb-lane-head").forEach((head, i) => {
+        head.classList.toggle("is-active", on && i === active.index);
+      });
+      if (on) {
+        const node = this.findNode(id);
+        const focus = el.querySelector(".lb-lane-focus");
+        if (focus && node) {
+          const n = laneCountOf(node) || 1;
+          const w = 94 / n;
+          focus.style.left = 3 + active.index * w + "%";
+          focus.style.width = w + "%";
+        }
+      }
+    });
+  }
   selectOnlyNode(id) {
+    if (this.activeLane && this.activeLane.nodeId !== id) this.activeLane = null;
     this.selectedNodes = new Set(id ? [id] : []);
     this.selectedEdgeId = null;
     this.refreshSelectionClasses();
   }
   selectOnlyEdge(id) {
+    this.activeLane = null;
     this.selectedNodes = new Set();
     this.selectedEdgeId = id || null;
     this.refreshSelectionClasses();
   }
   clearSelection() {
+    this.activeLane = null;
     this.selectedNodes = new Set();
     this.selectedEdgeId = null;
     this.refreshSelectionClasses();
@@ -3743,6 +3932,12 @@ class LightBoardView extends FileView {
     this.selectedNodes = new Set([...this.selectedNodes].filter((id) => nodeIds.has(id)));
     if (this.selectedEdgeId && !this.doc.edges.some((e) => e.id === this.selectedEdgeId)) {
       this.selectedEdgeId = null;
+    }
+    if (this.activeLane) {
+      const activeNode = this.doc.nodes.find((n) => n.id === this.activeLane.nodeId);
+      if (!activeNode || !this.selectedNodes.has(activeNode.id) || !isSwimlaneShape(activeNode.shape)) {
+        this.activeLane = null;
+      }
     }
   }
   changeLayer(op) {
@@ -3777,6 +3972,7 @@ class LightBoardView extends FileView {
   }
 
   mutate(fn) {
+    if (this.editingLane) this.commitLaneEdit();
     this.lastNudgeAt = 0;
     this.pushUndoSnapshot(clone(this.doc));
     this.redoStack = [];
@@ -3791,6 +3987,7 @@ class LightBoardView extends FileView {
     if (this.undoStack.length === 0) return;
     this.commitTextEdit();
     this.commitLabelEdit();
+    this.commitLaneEdit();
     this.redoStack.push(clone(this.doc));
     this.doc = this.undoStack.pop();
     this.pruneSelection();
@@ -3805,6 +4002,7 @@ class LightBoardView extends FileView {
     if (this.redoStack.length === 0) return;
     this.commitTextEdit();
     this.commitLabelEdit();
+    this.commitLaneEdit();
     this.undoStack.push(clone(this.doc));
     this.doc = this.redoStack.pop();
     this.pruneSelection();
@@ -3879,6 +4077,7 @@ class LightBoardView extends FileView {
     this.lastSavedText = text;
     if (this.editing) this.finishTextEdit(false);
     if (this.editingLabel) this.cancelLabelEdit();
+    if (this.editingLane) this.cancelLaneEdit();
     this.cancelInteraction();
     this.doc = parsed;
     this.undoStack = [];
@@ -3902,6 +4101,7 @@ class LightBoardView extends FileView {
 
   renderAll() {
     if (this.loadError || !this.worldEl) return;
+    if (this.editingLane) this.commitLaneEdit();
     this.clearHoverSuggestion();
     this.clearGuides();
     this.renderNodes();
@@ -4026,28 +4226,47 @@ class LightBoardView extends FileView {
     }
 
     if (node.type === "shape") {
-      if (!SHAPE_PATHS[node.shape] || node.shape === "rect" || node.shape === "pill" || node.shape === "note") {
+      if (!hasShapeGeometry(node.shape) || node.shape === "rect" || node.shape === "pill" || node.shape === "note") {
         const box = document.createElement("div");
         const shapeKey =
           node.shape === "pill" || node.shape === "note" || node.shape === "text" ? node.shape : "rect";
         box.className = "lb-shape-box lb-shape-box-" + shapeKey;
         el.appendChild(box);
       } else {
+        const parts = shapePartsForNode(node);
         const svg = document.createElementNS(SVG_NS, "svg");
         svg.classList.add("lb-shape-svg");
         svg.setAttribute("viewBox", "0 0 100 100");
         svg.setAttribute("preserveAspectRatio", "none");
         svg.setAttribute("aria-hidden", "true");
-        this.setSvgMarkup(svg, shapeSvgMarkup(node.shape));
+        this.setSvgMarkup(svg, shapeSvgMarkup(node.shape, { parts }));
         el.appendChild(svg);
+        // 选中描边用独立 SVG 叠层，避免给形状本体加 CSS filter 导致缩放后发糊
+        const sel = document.createElementNS(SVG_NS, "svg");
+        sel.classList.add("lb-shape-sel-svg");
+        sel.setAttribute("viewBox", "0 0 100 100");
+        sel.setAttribute("preserveAspectRatio", "none");
+        sel.setAttribute("aria-hidden", "true");
+        this.setSvgMarkup(sel, shapeSvgMarkup(node.shape, { parts }));
+        el.appendChild(sel);
       }
-      const text = document.createElement("div");
-      text.className = "lb-node-text";
-      const inner = document.createElement("span");
-      inner.className = "lb-text-inner";
-      inner.textContent = node.text || "";
-      text.appendChild(inner);
-      el.appendChild(text);
+      if (isSwimlaneShape(node.shape)) {
+        const focus = document.createElement("div");
+        focus.className = "lb-lane-focus";
+        el.appendChild(focus);
+        const heads = document.createElement("div");
+        heads.className = "lb-lane-heads";
+        el.appendChild(heads);
+        this.refreshLaneHeads(el, node);
+      } else {
+        const text = document.createElement("div");
+        text.className = "lb-node-text";
+        const inner = document.createElement("span");
+        inner.className = "lb-text-inner";
+        inner.textContent = node.text || "";
+        text.appendChild(inner);
+        el.appendChild(text);
+      }
     } else {
       const head = document.createElement("div");
       head.className = "lb-note-head";
@@ -4124,6 +4343,7 @@ class LightBoardView extends FileView {
       this.nodeEls.set(node.id, el);
       if (node.type === "note") this.renderNoteBody(node, el._noteBody, seq);
     }
+    this.refreshLaneSelection();
   }
 
   async renderNoteBody(node, el, seq) {
@@ -4161,6 +4381,9 @@ class LightBoardView extends FileView {
 
   renderEdges() {
     while (this.svgEl.firstChild) this.svgEl.removeChild(this.svgEl.firstChild);
+    if (this.edgeHandlesSvg) {
+      while (this.edgeHandlesSvg.firstChild) this.edgeHandlesSvg.removeChild(this.edgeHandlesSvg.firstChild);
+    }
     this.edgeEls.clear();
     if (this.previewEl) this.previewEl = null;
     const map = this.nodeMap();
@@ -4230,7 +4453,32 @@ class LightBoardView extends FileView {
       });
       g.addEventListener("pointerleave", () => g.classList.remove("is-hover"));
       this.svgEl.appendChild(g);
-      this.edgeEls.set(edge.id, { g, hit, path, arrows, labelEl, mid: geo.mid });
+      let ends = null;
+      if (this.edgeHandlesSvg) {
+        const eg = document.createElementNS(SVG_NS, "g");
+        eg.classList.add("lb-edge-ends-group");
+        eg.dataset.id = edge.id;
+        if (this.selectedEdgeId === edge.id) eg.classList.add("is-selected");
+        const makeEnd = (end, pt) => {
+          const c = document.createElementNS(SVG_NS, "circle");
+          c.classList.add("lb-edge-end");
+          c.dataset.edgeId = edge.id;
+          c.dataset.end = end;
+          c.setAttribute("cx", String(fmt(pt.x)));
+          c.setAttribute("cy", String(fmt(pt.y)));
+          c.setAttribute("r", "5.5");
+          const ttl = document.createElementNS(SVG_NS, "title");
+          ttl.textContent = edge.kind === "line" ? __t("拖动更改端点") : __t("拖动更改连接点");
+          c.appendChild(ttl);
+          eg.appendChild(c);
+          return c;
+        };
+        const endFrom = makeEnd("from", geo.p0);
+        const endTo = makeEnd("to", geo.p1);
+        this.edgeHandlesSvg.appendChild(eg);
+        ends = { g: eg, from: endFrom, to: endTo };
+      }
+      this.edgeEls.set(edge.id, { g, hit, path, arrows, labelEl, mid: geo.mid, ends });
     }
   }
 
@@ -4249,6 +4497,12 @@ class LightBoardView extends FileView {
     if (els.labelEl) {
       els.labelEl.setAttribute("x", String(fmt(geo.mid.x)));
       els.labelEl.setAttribute("y", String(fmt(geo.mid.y)));
+    }
+    if (els.ends) {
+      els.ends.from.setAttribute("cx", String(fmt(geo.p0.x)));
+      els.ends.from.setAttribute("cy", String(fmt(geo.p0.y)));
+      els.ends.to.setAttribute("cx", String(fmt(geo.p1.x)));
+      els.ends.to.setAttribute("cy", String(fmt(geo.p1.y)));
     }
     els.mid = geo.mid;
   }
@@ -4271,6 +4525,29 @@ class LightBoardView extends FileView {
     el.style.height = node.h + "px";
   }
 
+  refreshLaneHeads(el, node) {
+    const heads = el ? el.querySelector(".lb-lane-heads") : null;
+    if (!heads || !node) return;
+    heads.replaceChildren();
+    const titles = laneTitlesOf(node);
+    titles.forEach((title, i) => {
+      const head = document.createElement("div");
+      head.className = "lb-lane-head";
+      head.dataset.lane = String(i);
+      head.title = __t("双击重命名；右键插入或删除泳道", "Double-click to rename; right-click to insert or delete");
+      const span = document.createElement("span");
+      span.className = "lb-lane-title";
+      if (title && title.trim()) {
+        span.textContent = title;
+      } else {
+        span.classList.add("is-placeholder");
+        span.textContent = __t(`泳道 ${i + 1}`, `Lane ${i + 1}`);
+      }
+      head.appendChild(span);
+      heads.appendChild(head);
+    });
+  }
+
   refreshNodeText(id) {
     const node = this.findNode(id);
     const el = this.nodeEls.get(id);
@@ -4278,6 +4555,11 @@ class LightBoardView extends FileView {
     if (node.type === "frame") {
       const labelText = el.querySelector(".lb-frame-label-text");
       if (labelText) labelText.textContent = node.text || __t("分区");
+      return;
+    }
+    if (isSwimlaneShape(node.shape)) {
+      this.refreshLaneHeads(el, node);
+      this.refreshLaneSelection();
       return;
     }
     const textEl = el.querySelector(".lb-node-text");
@@ -4620,6 +4902,7 @@ class LightBoardView extends FileView {
     this.edgeEls.forEach((els, id) => {
       els.g.classList.toggle("is-dim", !!ds && !ds.keepEdges.has(id));
       els.g.classList.toggle("is-find-current", !!cur && cur.kind === "edge" && cur.id === id);
+      els.ends?.g.classList.toggle("is-dim", !!ds && !ds.keepEdges.has(id));
     });
   }
 
@@ -4633,6 +4916,8 @@ class LightBoardView extends FileView {
 
   onWheel(e) {
     if (!this.loadedOnce) return;
+    // 浮窗内部滚动（如形状面板）不驱动画布平移/缩放
+    if (e.target instanceof Element && e.target.closest(".lb-nt-pop")) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     if (e.ctrlKey || e.metaKey) {
@@ -4922,6 +5207,54 @@ class LightBoardView extends FileView {
     this.ntShapeItem = shapeItem;
     this.ntShapeSep = tb.createDiv({ cls: "lb-nt-sep" });
 
+    // 1.5 泳道增删（仅选中单个泳道形状时显示）
+    const laneGroup = tb.createDiv({ cls: "lb-nt-lanegroup" });
+    this.ntLaneGroup = laneGroup;
+    laneGroup.createDiv({ cls: "lb-nt-sep" });
+    const laneRemove = laneGroup.createEl("button", {
+      cls: "lb-nt-btn lb-lane-btn",
+      attr: {
+        type: "button",
+        "data-lane-op": "remove",
+        title: __t("删除当前泳道", "Delete current lane"),
+        "aria-label": __t("删除当前泳道", "Delete current lane"),
+      },
+    });
+    laneRemove.setText("−");
+    laneRemove.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = this.nodeToolbarNodeId;
+      if (!id) return;
+      const idx = this.activeLane && this.activeLane.nodeId === id ? this.activeLane.index : null;
+      this.removeLane(id, idx);
+    });
+    const laneCount = laneGroup.createSpan({
+      cls: "lb-lane-count",
+      attr: { title: __t("泳道数量", "Lane count"), "aria-live": "polite" },
+    });
+    laneCount.setText("1");
+    const laneAdd = laneGroup.createEl("button", {
+      cls: "lb-nt-btn lb-lane-btn",
+      attr: {
+        type: "button",
+        "data-lane-op": "add",
+        title: __t("新增泳道", "Add lane"),
+        "aria-label": __t("新增泳道", "Add lane"),
+      },
+    });
+    laneAdd.setText("+");
+    laneAdd.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const id = this.nodeToolbarNodeId;
+      if (!id) return;
+      const idx = this.activeLane && this.activeLane.nodeId === id ? this.activeLane.index + 1 : null;
+      this.insertLane(id, idx);
+    });
+    this.ntLaneRemove = laneRemove;
+    this.ntLaneAdd = laneAdd;
+    this.ntLaneCount = laneCount;
+    laneGroup.style.display = "none";
+
     // 2. 填充色 / 边框色 / 边框样式
     addColorPalette(tb, "fill", __t("填充色"), "fill", "fill", FILL_PALETTE);
     addColorPalette(tb, "stroke", __t("边框色"), "stroke", "stroke", BORDER_PALETTE);
@@ -5055,27 +5388,62 @@ class LightBoardView extends FileView {
     if (!wasOpen) {
       item.classList.add("is-open");
       this.nodePopoverOpen = true;
+      this.positionNodePopover(item);
       window.requestAnimationFrame(() => {
-        if (!item.classList.contains("is-open") || !this.nodeToolbarEl) return;
-        const pop = item.querySelector(".lb-nt-pop");
-        if (!pop) return;
-        const r = pop.getBoundingClientRect();
-        const cr = this.contentEl.getBoundingClientRect();
-        const overflows = r.top < cr.top + 6 || r.bottom > cr.bottom - 6;
-        item.classList.toggle("is-pop-flip", overflows);
-        // 弹层宽于按钮，靠近画板左右边缘时改为贴边对齐，避免伸出画板
-        const r2 = pop.getBoundingClientRect();
-        item.classList.toggle("is-pop-left", r2.left < cr.left + 6);
-        item.classList.toggle("is-pop-right", !item.classList.contains("is-pop-left") && r2.right > cr.right - 6);
+        if (item.classList.contains("is-open")) this.positionNodePopover(item);
       });
     }
+  }
+
+  // 让浮窗始终留在画板可视区内：优先按默认方向展开，放不下就换边并限制高度滚动，绝不把浮窗顶出画布
+  positionNodePopover(item) {
+    if (!item || !this.nodeToolbarEl) return;
+    const pop = item.querySelector(".lb-nt-pop");
+    const tb = this.nodeToolbarEl;
+    if (!pop || !tb.classList.contains("is-visible")) return;
+    const cr = this.contentEl.getBoundingClientRect();
+    if (!cr.width || !cr.height) return;
+    const gap = 8;
+    const pad = 8;
+    item.classList.remove("is-pop-flip", "is-pop-left", "is-pop-right");
+    pop.style.maxHeight = "none";
+    const naturalH = Math.ceil(pop.scrollHeight);
+    const minH = 80;
+    const maxH = Math.min(naturalH, 520, cr.height - pad * 2);
+    const tbRect = tb.getBoundingClientRect();
+    const defaultBelow = !tb.classList.contains("is-above");
+    const roomBelow = Math.max(0, cr.bottom - tbRect.bottom - gap - pad + 4);
+    const roomAbove = Math.max(0, tbRect.top - cr.top - gap - pad + 4);
+    const defaultRoom = defaultBelow ? roomBelow : roomAbove;
+    const otherRoom = defaultBelow ? roomAbove : roomBelow;
+    let flip = false;
+    if (maxH > defaultRoom) {
+      if (maxH <= otherRoom) flip = true;
+      else flip = otherRoom > defaultRoom;
+    }
+    item.classList.toggle("is-pop-flip", flip);
+    const room = flip ? otherRoom : defaultRoom;
+    if (naturalH > room) pop.style.maxHeight = Math.max(minH, Math.floor(room)) + "px";
+    else pop.style.maxHeight = "";
+    const r2 = pop.getBoundingClientRect();
+    item.classList.toggle("is-pop-left", r2.left < cr.left + 6);
+    item.classList.toggle("is-pop-right", !item.classList.contains("is-pop-left") && r2.right > cr.right - 6);
+  }
+
+  repositionOpenNodePopover() {
+    const item = this.nodeToolbarEl?.querySelector(".lb-nt-item.is-open");
+    if (item) this.positionNodePopover(item);
   }
 
   closeNodePopovers() {
     this.nodePopoverOpen = false;
     this.nodeToolbarEl
       ?.querySelectorAll(".lb-nt-item.is-open, .lb-nt-item.is-pop-flip, .lb-nt-item.is-pop-left, .lb-nt-item.is-pop-right")
-      .forEach((el) => el.classList.remove("is-open", "is-pop-flip"));
+      .forEach((el) => {
+        el.classList.remove("is-open", "is-pop-flip", "is-pop-left", "is-pop-right");
+        const pop = el.querySelector(".lb-nt-pop");
+        if (pop) pop.style.maxHeight = "";
+      });
   }
 
   nodeToolbarTargets() {
@@ -5142,9 +5510,25 @@ class LightBoardView extends FileView {
       for (const id of ids) {
         const n = doc.nodes.find((x) => x.id === id);
         if (!n || (n.type !== "shape" && n.type !== "note")) continue;
+        const prevShape = n.shape;
+        const prevTitles = isSwimlaneShape(prevShape) ? laneTitlesOf(n) : n.text ? [n.text] : [];
         for (const key of Object.keys(clean)) {
           if (n.type === "note" && !noteAllowed.has(key)) continue;
           n[key] = clean[key];
+        }
+        if (Object.prototype.hasOwnProperty.call(clean, "shape") && n.shape !== prevShape) {
+          if (isSwimlaneShape(n.shape)) {
+            const count = defaultLaneCount(n.shape);
+            n.lanes = count;
+            n.laneTitles = Array.from({ length: count }, (_, i) => prevTitles[i] || "");
+            syncSwimlaneText(n);
+          } else {
+            delete n.lanes;
+            delete n.laneTitles;
+          }
+        }
+        if (isSwimlaneShape(n.shape) && n.lanes == null) {
+          n.lanes = defaultLaneCount(n.shape);
         }
       }
     });
@@ -5155,7 +5539,7 @@ class LightBoardView extends FileView {
     if (!tb) return;
     const activeInteraction =
       this.interaction &&
-      ["drag", "resize", "create", "create-line", "marquee", "pan", "connect-drag", "edge-bend"].includes(this.interaction.kind);
+      ["drag", "resize", "create", "create-line", "marquee", "pan", "connect-drag", "edge-bend", "edge-reconnect"].includes(this.interaction.kind);
     let targets = [];
     if (this.loadedOnce && !activeInteraction && this.selectedNodes.size >= 1 && !this.selectedEdgeId) {
       targets = [...this.selectedNodes]
@@ -5200,6 +5584,16 @@ class LightBoardView extends FileView {
 
     if (this.ntShapeItem) this.ntShapeItem.style.display = hasShape ? "" : "none";
     if (this.ntShapeSep) this.ntShapeSep.style.display = hasShape ? "" : "none";
+    const laneNode = single && node && node.type === "shape" && isSwimlaneShape(node.shape) ? node : null;
+    if (this.ntLaneGroup) {
+      this.ntLaneGroup.style.display = laneNode ? "" : "none";
+      if (laneNode) {
+        const lc = laneCountOf(laneNode);
+        if (this.ntLaneCount) this.ntLaneCount.setText(String(lc));
+        if (this.ntLaneAdd) this.ntLaneAdd.disabled = lc >= MAX_LANES;
+        if (this.ntLaneRemove) this.ntLaneRemove.disabled = lc <= 1;
+      }
+    }
     const iconShape = shape === "__mixed" ? "mixed" : shape;
     if (hasShape && this.ntShapeBtn && this.ntShapeBtn.dataset.shape !== iconShape) {
       this.ntShapeBtn.replaceChildren(this.makeShapePreview(iconShape));
@@ -5290,6 +5684,7 @@ class LightBoardView extends FileView {
     tb.style.left = Math.round(left) + "px";
     tb.style.top = Math.round(top) + "px";
     tb.classList.toggle("is-above", above);
+    this.repositionOpenNodePopover();
   }
 
   /* ---------- contextual edge toolbar ---------- */
@@ -5529,7 +5924,7 @@ class LightBoardView extends FileView {
     if (!tb) return;
     const activeInteraction =
       this.interaction &&
-      ["drag", "resize", "create", "create-line", "marquee", "pan", "connect-drag", "edge-bend"].includes(this.interaction.kind);
+      ["drag", "resize", "create", "create-line", "marquee", "pan", "connect-drag", "edge-bend", "edge-reconnect"].includes(this.interaction.kind);
     let edge = null;
     if (this.loadedOnce && !activeInteraction && this.selectedEdgeId && this.selectedNodes.size === 0) {
       edge = this.findEdge(this.selectedEdgeId);
@@ -5888,10 +6283,11 @@ class LightBoardView extends FileView {
         this.drawNoteCardPng(ctx, node, el, bg, defaultFont);
         continue;
       }
-      const textEl = el.querySelector(".lb-node-text");
-      const tcs = textEl ? getComputedStyle(textEl) : null;
-      if (SHAPE_PATHS[node.shape]) {
-        const geoEl = el.querySelector(".lb-shape-geo");
+      const isSwim = isSwimlaneShape(node.shape);
+      const partsForNode = shapePartsForNode(node);
+      if (partsForNode) {
+        const geoEl =
+          el.querySelector(".lb-shape-svg .lb-shape-geo:not([data-swim-head])") || el.querySelector(".lb-shape-geo");
         const cs = geoEl ? getComputedStyle(geoEl) : null;
         const avg = Math.max(0.01, (w + h) / 200);
         ctx.save();
@@ -5899,11 +6295,27 @@ class LightBoardView extends FileView {
         ctx.scale(w / 100, h / 100);
         ctx.lineWidth = 1.5 / avg;
         ctx.lineJoin = "round";
-        for (const part of SHAPE_PATHS[node.shape]) {
+        for (const part of partsForNode) {
           const path2d = new Path2D(part.d);
-          if (part.fill !== false) {
-            ctx.fillStyle = cs ? cs.fill : bg;
+          if (part.head) {
+            const headFill = cs ? cs.fill : bg;
+            if (headFill && headFill !== "none") {
+              ctx.fillStyle = headFill;
+              ctx.fill(path2d);
+            }
+            ctx.save();
+            ctx.globalAlpha = 0.08;
+            ctx.fillStyle = cs ? cs.stroke : "#98a2b3";
             ctx.fill(path2d);
+            ctx.restore();
+            continue;
+          }
+          if (part.fill !== false) {
+            const fillCol = part.solid ? (cs ? cs.stroke : "#98a2b3") : cs ? cs.fill : bg;
+            if (fillCol && fillCol !== "none") {
+              ctx.fillStyle = fillCol;
+              ctx.fill(path2d);
+            }
           }
           if (node.strokeStyle !== "none") {
             ctx.strokeStyle = cs ? cs.stroke : "#98a2b3";
@@ -5928,6 +6340,29 @@ class LightBoardView extends FileView {
           ctx.setLineDash([]);
         }
       }
+      if (isSwim) {
+        const count = laneCountOf(node) || 1;
+        const titles = laneTitlesOf(node);
+        const heads = el.querySelectorAll(".lb-lane-head");
+        const headerTop = y + h * 0.03;
+        const headerH = h * 0.2;
+        const cellW = (w * 0.94) / count;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let i = 0; i < count; i += 1) {
+          const raw = titles[i] && titles[i].trim() ? titles[i] : __t(`泳道 ${i + 1}`, `Lane ${i + 1}`);
+          const titleEl = heads[i] ? heads[i].querySelector(".lb-lane-title") : null;
+          const st = titleEl ? getComputedStyle(titleEl) : null;
+          ctx.font = st ? `${st.fontWeight} ${st.fontSize} ${st.fontFamily}` : `600 13px ${defaultFont}`;
+          ctx.fillStyle = st ? st.color : "#333";
+          const cx = x + w * (0.03 + (0.94 * (i + 0.5)) / count);
+          const cy = headerTop + headerH / 2;
+          ctx.fillText(raw, cx, cy, Math.max(8, cellW - 12));
+        }
+        continue;
+      }
+      const textEl = el.querySelector(".lb-node-text");
+      const tcs = textEl ? getComputedStyle(textEl) : null;
       const fontSize = tcs ? parseFloat(tcs.fontSize) || 14 : 14;
       const fontWeight = tcs ? tcs.fontWeight : "500";
       const fontFamily = tcs ? tcs.fontFamily : defaultFont;
@@ -5937,10 +6372,9 @@ class LightBoardView extends FileView {
       ctx.textBaseline = "middle";
       const padX = node.shape === "pill" ? 24 : node.shape === "diamond" ? 26 : node.shape === "note" ? 14 : node.shape === "text" ? 6 : 12;
       const padY = node.shape === "diamond" ? 18 : node.shape === "note" ? 12 : node.shape === "text" ? 4 : 10;
-      const isSwim = node.shape === "swimlane" || node.shape === "swimlane2" || node.shape === "swimlane3";
       const isLifeline = node.shape === "seqlifeline";
       const isActor = node.shape === "seqactor";
-      const alignLeft = node.shape === "note" || node.shape === "text" || isSwim;
+      const alignLeft = node.shape === "note" || node.shape === "text";
       const maxW = Math.max(10, w - padX * 2);
       const lines = wrapCanvasText(ctx, node.text || "", maxW);
       const lh = fontSize * 1.5;
@@ -5950,7 +6384,7 @@ class LightBoardView extends FileView {
       const hasTextBg = !!textBgColor && textBgColor !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(textBgColor);
       const blockH = lines.length * lh;
       const textTop =
-        isSwim || isLifeline || node.shape === "text"
+        isLifeline || node.shape === "text"
           ? y + padY
           : isActor
             ? y + h - padY - blockH
@@ -5971,7 +6405,7 @@ class LightBoardView extends FileView {
         ctx.textAlign = "left";
         let ty = textTop + lh / 2;
         for (const line of lines) {
-          if (ty > (isSwim ? y + (node.h < 90 ? node.h : 82) : y + h - padY)) break;
+          if (ty > y + h - padY) break;
           ctx.fillText(line, x + padX, ty);
           ty += lh;
         }
@@ -6499,8 +6933,163 @@ class LightBoardView extends FileView {
     return textH;
   }
 
+  /* ---------- swimlane lanes ---------- */
+
+  insertLane(nodeId, atIndex) {
+    if (this.editingLane) this.commitLaneEdit();
+    const node = this.findNode(nodeId);
+    if (!node || !isSwimlaneShape(node.shape)) return false;
+    const count = laneCountOf(node);
+    if (count >= MAX_LANES) {
+      new Notice(__t(`最多支持 ${MAX_LANES} 条泳道`, `Up to ${MAX_LANES} lanes`));
+      return false;
+    }
+    const titles = laneTitlesOf(node).map((s) => s || "");
+    const at =
+      atIndex == null || !Number.isFinite(Number(atIndex))
+        ? count
+        : Math.max(0, Math.min(count, Math.round(Number(atIndex))));
+    titles.splice(at, 0, "");
+    this.mutate((doc) => {
+      const n = doc.nodes.find((x) => x.id === nodeId);
+      if (!n) return;
+      n.lanes = count + 1;
+      n.laneTitles = titles;
+      syncSwimlaneText(n);
+    });
+    this.selectOnlyNode(nodeId);
+    this.setActiveLane(nodeId, at);
+    this.startEditLaneTitle(nodeId, at, { selectAll: true });
+    return true;
+  }
+
+  removeLane(nodeId, atIndex) {
+    if (this.editingLane) this.commitLaneEdit();
+    const node = this.findNode(nodeId);
+    if (!node || !isSwimlaneShape(node.shape)) return false;
+    const count = laneCountOf(node);
+    if (count <= 1) {
+      new Notice(__t("至少保留 1 条泳道", "Keep at least one lane"));
+      return false;
+    }
+    const idx =
+      atIndex == null || !Number.isFinite(Number(atIndex))
+        ? count - 1
+        : Math.max(0, Math.min(count - 1, Math.round(Number(atIndex))));
+    const titles = laneTitlesOf(node).map((s) => s || "");
+    titles.splice(idx, 1);
+    this.mutate((doc) => {
+      const n = doc.nodes.find((x) => x.id === nodeId);
+      if (!n) return;
+      n.lanes = count - 1;
+      n.laneTitles = titles;
+      syncSwimlaneText(n);
+    });
+    this.selectOnlyNode(nodeId);
+    this.setActiveLane(nodeId, Math.max(0, Math.min(count - 2, idx)));
+    return true;
+  }
+
+  startEditLaneTitle(nodeId, index, opts) {
+    if (this.editing) this.commitTextEdit();
+    if (this.editingLabel) this.commitLabelEdit();
+    if (this.editingLane) this.commitLaneEdit();
+    const node = this.findNode(nodeId);
+    if (!node || node.type !== "shape" || !isSwimlaneShape(node.shape)) return;
+    const count = laneCountOf(node);
+    const idx = Math.max(0, Math.min(count - 1, Math.round(Number(index) || 0)));
+    this.selectOnlyNode(nodeId);
+    this.setActiveLane(nodeId, idx);
+    const el = this.nodeEls.get(nodeId);
+    const head = el ? el.querySelector(`.lb-lane-head[data-lane="${idx}"]`) : null;
+    if (!head) return;
+    el.classList.add("is-lane-editing");
+    const titles = laneTitlesOf(node);
+    const orig = titles[idx] || "";
+    const input = document.createElement("input");
+    input.className = "lb-lane-input";
+    input.type = "text";
+    input.value = orig;
+    input.placeholder = __t(`泳道 ${idx + 1}`, `Lane ${idx + 1}`);
+    input.spellcheck = false;
+    input.setAttribute("aria-label", __t(`泳道 ${idx + 1} 标题`, `Lane ${idx + 1} title`));
+    head.appendChild(input);
+    const titleEl = head.querySelector(".lb-lane-title");
+    if (titleEl) titleEl.style.visibility = "hidden";
+    this.editingLane = { nodeId, index: idx, input, orig, titleEl };
+    this.setEditingHint(__t("Enter 完成 · Esc 取消"));
+    input.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    input.addEventListener("dblclick", (ev) => ev.stopPropagation());
+    input.addEventListener("keydown", (ev) => {
+      ev.stopPropagation();
+      if (ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        this.cancelLaneEdit();
+        this.areaEl?.focus({ preventScroll: true });
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        this.commitLaneEdit();
+        this.areaEl?.focus({ preventScroll: true });
+      }
+    });
+    input.addEventListener("blur", () => this.commitLaneEdit());
+    window.requestAnimationFrame(() => {
+      if (!input.isConnected) return;
+      input.focus({ preventScroll: true });
+      if (!opts || opts.selectAll !== false) input.select();
+      else input.setSelectionRange(input.value.length, input.value.length);
+    });
+  }
+
+  cancelLaneEdit() {
+    const ed = this.editingLane;
+    if (!ed) return;
+    this.editingLane = null;
+    this.setEditingHint(null);
+    ed.input.remove();
+    if (ed.titleEl) ed.titleEl.style.visibility = "";
+    const el = this.nodeEls.get(ed.nodeId);
+    if (el) el.classList.remove("is-lane-editing");
+  }
+
+  commitLaneEdit() {
+    const ed = this.editingLane;
+    if (!ed) return;
+    this.editingLane = null;
+    this.setEditingHint(null);
+    const val = ed.input.value.trim();
+    ed.input.remove();
+    if (ed.titleEl) ed.titleEl.style.visibility = "";
+    const el = this.nodeEls.get(ed.nodeId);
+    if (el) el.classList.remove("is-lane-editing");
+    if (val === ed.orig) return;
+    const node = this.findNode(ed.nodeId);
+    if (!node || !isSwimlaneShape(node.shape)) return;
+    const count = laneCountOf(node);
+    const titles = laneTitlesOf(node).map((s) => s || "");
+    while (titles.length < count) titles.push("");
+    titles[ed.index] = val;
+    this.pushUndoSnapshot(clone(this.doc));
+    this.redoStack = [];
+    this.lastNudgeAt = 0;
+    node.laneTitles = titles;
+    syncSwimlaneText(node);
+    this.refreshNodeText(node.id);
+    this.dirty = true;
+    this.scheduleSave();
+    this.updateToolbar();
+    this.updateNodeToolbar();
+  }
+
   startEditText(nodeId, opts) {
     if (this.editing) this.commitTextEdit();
+    const rawNode = this.findNode(nodeId);
+    if (rawNode && rawNode.type === "shape" && isSwimlaneShape(rawNode.shape)) {
+      const idx = this.activeLane && this.activeLane.nodeId === nodeId ? this.activeLane.index : 0;
+      this.startEditLaneTitle(nodeId, idx, opts);
+      return;
+    }
     const node = this.findNode(nodeId);
     if (!node || node.type !== "shape") return;
     const el = this.nodeEls.get(nodeId);
@@ -6599,6 +7188,7 @@ class LightBoardView extends FileView {
 
   startEditFrameTitle(nodeId, opts) {
     if (this.editingLabel) this.commitLabelEdit();
+    if (this.editingLane) this.commitLaneEdit();
     const node = this.findNode(nodeId);
     if (!node || node.type !== "frame") return;
     this.selectOnlyNode(nodeId);
@@ -6768,6 +7358,7 @@ class LightBoardView extends FileView {
   startConnectFromAnchor(nodeId, side, startX, startY) {
     if (this.editing) this.commitTextEdit();
     if (this.editingLabel) this.commitLabelEdit();
+    if (this.editingLane) this.commitLaneEdit();
     this.connectSource = { id: nodeId, side, byHandle: true };
     this.areaEl.addClass("is-connecting");
     this.interaction = { kind: "connect-drag", nodeId, side, startX: startX || 0, startY: startY || 0, moved: false };
@@ -6787,6 +7378,86 @@ class LightBoardView extends FileView {
     const c1 = { x: p0.x + n0.x * k, y: p0.y + n0.y * k };
     const c2 = { x: p1.x + n1.x * k, y: p1.y + n1.y * k };
     return `M ${fmt(p0.x)} ${fmt(p0.y)} C ${fmt(c1.x)} ${fmt(c1.y)} ${fmt(c2.x)} ${fmt(c2.y)} ${fmt(p1.x)} ${fmt(p1.y)}`;
+  }
+
+  /* ---------- edge endpoint reconnect ---------- */
+
+  resolveReconnectTarget(edge, it, pt) {
+    if (edge.kind === "line") return null;
+    const node = this.hitTestNode(pt, it.fixedNodeId);
+    if (!node) return null;
+    return { node, side: nearestSide(node, pt) };
+  }
+
+  updateReconnectPreview(it, pt) {
+    const edge = this.findEdge(it.edgeId);
+    if (!edge) return;
+    if (edge.kind === "line") {
+      const fixed =
+        it.end === "to"
+          ? { x: num(edge.x1, 0), y: num(edge.y1, 0) }
+          : { x: num(edge.x2, 0), y: num(edge.y2, 0) };
+      const p0 = it.end === "to" ? fixed : pt;
+      const p1 = it.end === "to" ? pt : fixed;
+      this.ensurePreview().setAttribute("d", `M ${fmt(p0.x)} ${fmt(p0.y)} L ${fmt(p1.x)} ${fmt(p1.y)}`);
+      return;
+    }
+    const map = this.nodeMap();
+    const fixedNode = map.get(it.fixedNodeId);
+    if (!fixedNode) return;
+    const end = it.end;
+    const fixedSide = end === "from" ? it.toSide : it.fromSide;
+    const fixedP = anchorPoint(fixedNode, fixedSide);
+    const target = this.resolveReconnectTarget(edge, it, pt);
+    if (it.hoverNodeId && it.hoverNodeId !== (target && target.node.id)) {
+      this.nodeEls.get(it.hoverNodeId)?.classList.remove("is-anchor-active");
+    }
+    if (target) {
+      this.setSnap(target.node.id, target.side);
+      this.nodeEls.get(target.node.id)?.classList.add("is-anchor-active");
+      it.hoverNodeId = target.node.id;
+      it.targetId = target.node.id;
+      it.targetSide = target.side;
+    } else {
+      this.setSnap(null, null);
+      it.hoverNodeId = null;
+      it.targetId = null;
+      it.targetSide = null;
+    }
+    let candidate;
+    let nodes = map;
+    if (target) {
+      candidate = {
+        ...it.baseEdge,
+        fromSide: it.fromSide,
+        toSide: it.toSide,
+        [end]: target.node.id,
+        [end + "Side"]: target.side,
+      };
+    } else {
+      const n = unit(fixedP.x - pt.x, fixedP.y - pt.y, { x: 1, y: 0 });
+      const cursorSide =
+        Math.abs(n.x) >= Math.abs(n.y) ? (n.x >= 0 ? "right" : "left") : (n.y >= 0 ? "bottom" : "top");
+      nodes = new Map(map);
+      nodes.set("__lb_reconnect__", { id: "__lb_reconnect__", x: pt.x, y: pt.y, w: 0, h: 0 });
+      candidate = {
+        ...it.baseEdge,
+        fromSide: it.fromSide,
+        toSide: it.toSide,
+        [end]: "__lb_reconnect__",
+        [end + "Side"]: cursorSide,
+      };
+    }
+    delete candidate.route;
+    const geo = edgeGeometry(candidate, nodes);
+    if (geo) this.ensurePreview().setAttribute("d", geo.d);
+  }
+
+  finishReconnectDrag() {
+    this.areaEl?.removeClass("is-connecting");
+    this.clearLinePreview();
+    this.setSnap(null, null);
+    this.nodeEls.forEach((el) => el.classList.remove("is-anchor-active"));
   }
 
   clearHoverSuggestion() {
@@ -6821,7 +7492,7 @@ class LightBoardView extends FileView {
   }
 
   showHoverSuggestion(nodeId, side) {
-    if (!this.loadedOnce || this.tool !== "select" || this.editing || this.editingLabel) {
+    if (!this.loadedOnce || this.tool !== "select" || this.editing || this.editingLabel || this.editingLane) {
       this.clearHoverSuggestion();
       return;
     }
@@ -6921,7 +7592,7 @@ class LightBoardView extends FileView {
   }
 
   updateHoverSuggestionFromEvent(e) {
-    if (!this.loadedOnce || this.tool !== "select" || this.editing || this.editingLabel) {
+    if (!this.loadedOnce || this.tool !== "select" || this.editing || this.editingLabel || this.editingLane) {
       this.clearHoverSuggestion();
       return;
     }
@@ -7060,12 +7731,16 @@ class LightBoardView extends FileView {
     if (!this.loadedOnce || this.loadError) return;
     if (this.editing) this.commitTextEdit();
     if (this.editingLabel) this.commitLabelEdit();
+    if (this.editingLane) this.commitLaneEdit();
     this.lastNudgeAt = 0;
     this.pointerWorld = this.screenToWorld(e.clientX, e.clientY);
 
     const t = e.target;
     if (t.closest && t.closest(".lb-label-input")) return;
     if (t.closest && t.closest(".lb-note-open")) return;
+    if (this.areaEl && document.activeElement !== this.areaEl) {
+      this.areaEl.focus({ preventScroll: true });
+    }
 
     if (e.button === 1 || (e.button === 0 && (this.spaceDown || this.tool === "pan"))) {
       e.preventDefault();
@@ -7089,6 +7764,7 @@ class LightBoardView extends FileView {
     const resizeEl = t.closest ? t.closest(".lb-resize") : null;
     const edgeResizeEl = t.closest ? t.closest(".lb-resize-edge") : null;
     const nodeEl = t.closest ? t.closest(".lb-node") : null;
+    const laneHeadEl = t.closest ? t.closest(".lb-lane-head") : null;
     const edgeEl = t.closest ? t.closest(".lb-edge") : null;
 
     const edgeHandleEl = t.closest ? t.closest(".lb-edge-handle") : null;
@@ -7117,6 +7793,45 @@ class LightBoardView extends FileView {
         moved: false,
         changed: false,
       };
+      return;
+    }
+    const edgeEndEl = t.closest ? t.closest(".lb-edge-end") : null;
+    if (edgeEndEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.clearHoverSuggestion();
+      const edge = this.findEdge(edgeEndEl.dataset.edgeId);
+      if (!edge) return;
+      this.selectOnlyEdge(edge.id);
+      const map = this.nodeMap();
+      let fromSide;
+      let toSide;
+      if (edge.kind !== "line") {
+        const a = map.get(edge.from);
+        const b = map.get(edge.to);
+        if (!a || !b) return;
+        ({ fromSide, toSide } = resolveEdgeSides(edge, a, b));
+      }
+      try {
+        this.areaEl.setPointerCapture(e.pointerId);
+      } catch {}
+      const end = edgeEndEl.dataset.end === "from" ? "from" : "to";
+      this.interaction = {
+        kind: "edge-reconnect",
+        edgeId: edge.id,
+        end,
+        fixedNodeId: end === "from" ? edge.to : edge.from,
+        fromSide,
+        toSide,
+        baseEdge: clone(edge),
+        base: clone(this.doc),
+        startWorld: this.screenToWorld(e.clientX, e.clientY),
+        moved: false,
+        targetId: null,
+        targetSide: null,
+        hoverNodeId: null,
+      };
+      this.areaEl.addClass("is-connecting");
       return;
     }
     if (this.tool === "line") {
@@ -7215,10 +7930,26 @@ class LightBoardView extends FileView {
       e.preventDefault();
       this.clearHoverSuggestion();
       const nid = nodeEl.dataset.id;
+      const hitNode = this.findNode(nid);
+      if (hitNode && hitNode.type === "shape" && isSwimlaneShape(hitNode.shape)) {
+        let laneIdx = null;
+        if (laneHeadEl && laneHeadEl.closest(".lb-node") === nodeEl) {
+          const parsed = Number(laneHeadEl.dataset.lane);
+          if (Number.isFinite(parsed)) laneIdx = parsed;
+        }
+        if (laneIdx == null) {
+          const wp = this.screenToWorld(e.clientX, e.clientY);
+          const count = laneCountOf(hitNode) || 1;
+          const relX = (wp.x - hitNode.x) / Math.max(1, hitNode.w);
+          laneIdx = Math.max(0, Math.min(count - 1, Math.floor(relX * count)));
+        }
+        this.setActiveLane(nid, laneIdx);
+      }
       const additive = e.shiftKey || e.metaKey || e.ctrlKey;
       if (additive) {
         if (this.selectedNodes.has(nid)) {
           this.selectedNodes.delete(nid);
+          if (this.activeLane && this.activeLane.nodeId === nid) this.activeLane = null;
           this.refreshSelectionClasses();
           return;
         }
@@ -7383,6 +8114,16 @@ class LightBoardView extends FileView {
       return;
     }
     const pt = this.screenToWorld(e.clientX, e.clientY);
+    if (it.kind === "edge-reconnect") {
+      if (!it.moved) {
+        if (Math.hypot((pt.x - it.startWorld.x) * this.scale, (pt.y - it.startWorld.y) * this.scale) < 2) return;
+        it.moved = true;
+        this.nodeToolbarEl?.classList.remove("is-visible");
+        this.edgeToolbarEl?.classList.remove("is-visible");
+      }
+      this.updateReconnectPreview(it, pt);
+      return;
+    }
     if (it.kind === "marquee") {
       // 鼠标已经在窗口外松开时可能收不到 pointerup，按钮状态兜底
       if (e.buttons === 0) {
@@ -7590,7 +8331,7 @@ class LightBoardView extends FileView {
     try {
       this.areaEl.releasePointerCapture(e.pointerId);
     } catch {}
-    if (e.type === "pointercancel" && ["drag", "resize", "pan", "connect-drag"].includes(it.kind)) {
+    if (e.type === "pointercancel" && ["drag", "resize", "pan", "connect-drag", "edge-reconnect"].includes(it.kind)) {
       this.cancelInteraction();
       return;
     }
@@ -7614,6 +8355,60 @@ class LightBoardView extends FileView {
         this.updateNodeToolbar();
         this.updateEdgeToolbar();
       }
+      return;
+    }
+    if (it.kind === "edge-reconnect") {
+      this.interaction = null;
+      this.finishReconnectDrag();
+      const edge = this.findEdge(it.edgeId);
+      if (!edge || !it.moved) {
+        this.updateEdgeToolbar();
+        return;
+      }
+      const pt = this.screenToWorld(e.clientX, e.clientY);
+      const end = it.end;
+      if (edge.kind === "line") {
+        const x = Math.round(pt.x);
+        const y = Math.round(pt.y);
+        const changed = end === "from" ? edge.x1 !== x || edge.y1 !== y : edge.x2 !== x || edge.y2 !== y;
+        if (!changed) {
+          this.updateEdgeToolbar();
+          return;
+        }
+        this.mutate((doc) => {
+          const e = doc.edges.find((q) => q.id === edge.id);
+          if (!e) return;
+          if (end === "from") {
+            e.x1 = x;
+            e.y1 = y;
+          } else {
+            e.x2 = x;
+            e.y2 = y;
+          }
+        });
+        return;
+      }
+      const target = this.hitTestNode(pt, it.fixedNodeId);
+      if (!target) {
+        this.updateEdgeToolbar();
+        return;
+      }
+      const side = nearestSide(target, pt);
+      const oldSide = end === "from" ? it.fromSide : it.toSide;
+      if (edge[end] === target.id && oldSide === side) {
+        this.updateEdgeToolbar();
+        return;
+      }
+      const otherSide = end === "from" ? it.toSide : it.fromSide;
+      this.mutate((doc) => {
+        const e = doc.edges.find((q) => q.id === edge.id);
+        if (!e) return;
+        e[end] = target.id;
+        e[end + "Side"] = side;
+        if (end === "from") e.toSide = otherSide;
+        else e.fromSide = otherSide;
+        if (e.kind === "elbow") delete e.route;
+      });
       return;
     }
     if (it.kind === "drag") {
@@ -7717,6 +8512,7 @@ class LightBoardView extends FileView {
       node.fill = "none";
       node.strokeStyle = "none";
     }
+    if (isSwimlaneShape(shape)) node.lanes = defaultLaneCount(shape);
     this.mutate((doc) => doc.nodes.push(node));
     this.setTool("select");
     this.selectOnlyNode(node.id);
@@ -7727,7 +8523,7 @@ class LightBoardView extends FileView {
 
   onDblClick(e) {
     if (!this.loadedOnce) return;
-    if (this.editing || this.editingLabel) return;
+    if (this.editing || this.editingLabel || this.editingLane) return;
     if (this.tool !== "select") return;
     const t = e.target;
     if (t.closest && t.closest(".lb-note-open")) return;
@@ -7747,6 +8543,22 @@ class LightBoardView extends FileView {
       this.openNoteCard(node);
     } else if (node.type === "frame") {
       this.startEditFrameTitle(node.id, { selectAll: true });
+    } else if (isSwimlaneShape(node.shape)) {
+      const count = laneCountOf(node) || 1;
+      let laneIdx = null;
+      const laneHeadEl = t.closest ? t.closest(".lb-lane-head") : null;
+      if (laneHeadEl && laneHeadEl.closest(".lb-node") && laneHeadEl.closest(".lb-node").dataset.id === node.id) {
+        const parsed = Number(laneHeadEl.dataset.lane);
+        if (Number.isFinite(parsed)) laneIdx = parsed;
+      }
+      if (laneIdx == null) {
+        const pt = this.screenToWorld(e.clientX, e.clientY);
+        const relX = (pt.x - node.x) / Math.max(1, node.w);
+        laneIdx = Math.max(0, Math.min(count - 1, Math.floor(relX * count)));
+      }
+      this.selectOnlyNode(node.id);
+      this.setActiveLane(node.id, laneIdx);
+      this.startEditLaneTitle(node.id, laneIdx, { selectAll: true });
     } else {
       this.startEditText(node.id, { selectAll: true });
     }
@@ -7763,7 +8575,7 @@ class LightBoardView extends FileView {
   }
 
   onContextMenu(e) {
-    if (!this.loadedOnce || this.editing || this.editingLabel) return;
+    if (!this.loadedOnce || this.editing || this.editingLabel || this.editingLane) return;
     if (isConnectTool(this.tool) || this.tool === "line" || this.tool === "pan") {
       e.preventDefault();
       this.cancelConnect();
@@ -7774,6 +8586,7 @@ class LightBoardView extends FileView {
     }
     const t = e.target;
     const nodeEl = t.closest ? t.closest(".lb-node") : null;
+    const laneHeadEl = t.closest ? t.closest(".lb-lane-head") : null;
     const edgeEl = t.closest ? t.closest(".lb-edge") : null;
     const menu = new Menu();
 
@@ -7783,6 +8596,42 @@ class LightBoardView extends FileView {
       const node = this.findNode(id);
       if (!node) return;
       if (!this.selectedNodes.has(id)) this.selectOnlyNode(id);
+      if (node.type === "shape" && isSwimlaneShape(node.shape)) {
+        const count = laneCountOf(node) || 1;
+        let laneIdx = null;
+        if (laneHeadEl && laneHeadEl.closest(".lb-node") === nodeEl) {
+          const parsed = Number(laneHeadEl.dataset.lane);
+          if (Number.isFinite(parsed)) laneIdx = parsed;
+        }
+        if (laneIdx == null) {
+          const pt = this.screenToWorld(e.clientX, e.clientY);
+          const relX = (pt.x - node.x) / Math.max(1, node.w);
+          laneIdx = Math.max(0, Math.min(count - 1, Math.floor(relX * count)));
+        }
+        this.setActiveLane(id, laneIdx);
+        const activeIdx = laneIdx;
+        menu.addItem((m) =>
+          m
+            .setTitle(__t("重命名泳道", "Rename lane"))
+            .setIcon("pencil")
+            .onClick(() => this.startEditLaneTitle(id, activeIdx, { selectAll: true }))
+        );
+        menu.addItem((m) =>
+          m
+            .setTitle(__t("在右侧插入泳道", "Insert lane to the right"))
+            .setIcon("plus")
+            .onClick(() => this.insertLane(id, activeIdx + 1))
+        );
+        if (count > 1) {
+          menu.addItem((m) =>
+            m
+              .setTitle(__t("删除此泳道", "Delete this lane"))
+              .setIcon("trash")
+              .onClick(() => this.removeLane(id, activeIdx))
+          );
+        }
+        menu.addSeparator();
+      }
       if (node.type === "frame") {
         menu.addItem((m) =>
           m
@@ -7957,6 +8806,7 @@ class LightBoardView extends FileView {
       node.fill = "none";
       node.strokeStyle = "none";
     }
+    if (isSwimlaneShape(shape)) node.lanes = defaultLaneCount(shape);
     this.mutate((doc) => doc.nodes.push(node));
     this.selectOnlyNode(node.id);
     this.startEditText(node.id);
@@ -7992,6 +8842,12 @@ class LightBoardView extends FileView {
       } else {
         this.updateEdgeToolbar();
       }
+      return;
+    }
+    if (it.kind === "edge-reconnect") {
+      this.interaction = null;
+      this.finishReconnectDrag();
+      this.updateEdgeToolbar();
       return;
     }
     if (it.kind === "drag" || it.kind === "resize") {
@@ -8213,6 +9069,7 @@ class LightBoardView extends FileView {
   refreshLanguage() {
     if (this.editing) this.commitTextEdit();
     if (this.editingLabel) this.commitLabelEdit();
+    if (this.editingLane) this.commitLaneEdit();
     if (this.interaction) this.cancelInteraction();
     if (!this.worldEl) return;
     const findOpen = this.findOpen;
@@ -8451,6 +9308,7 @@ class LightBoardPlugin extends Plugin {
         if (view.interaction) view.cancelInteraction();
         view.commitTextEdit();
         view.commitLabelEdit();
+        view.commitLaneEdit();
         view.mutate((d) => {
           d.nodes = clone(doc.nodes);
           d.edges = clone(doc.edges);
