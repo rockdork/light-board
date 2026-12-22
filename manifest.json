@@ -1,7 +1,7 @@
 {
   "id": "light-board",
   "name": "Light Board",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "minAppVersion": "1.8.7",
   "description": "Create lightweight infinite whiteboards with shapes, sticky notes, note cards, frames, editable connectors and anchor snapping. 轻量无限画板：形状、便签、笔记卡片、分区、可编辑连线与锚点吸附。",
   "author": "rockdork",
